@@ -25,6 +25,7 @@
 #include "llvm/Analysis/GlobalsModRef.h"
 #include "llvm/Analysis/InlineAdvisor.h"
 #include "llvm/Analysis/InstCount.h"
+#include "llvm/Analysis/LibcallLoweringInfo.h"
 #include "llvm/Analysis/ProfileSummaryInfo.h"
 #include "llvm/Analysis/ScopedNoAliasAA.h"
 #include "llvm/Analysis/TypeBasedAliasAnalysis.h"
@@ -1567,7 +1568,8 @@ PassBuilder::buildModuleOptimizationPipeline(OptimizationLevel Level,
   // flattening of blocks.
   OptimizePM.addPass(DivRemPairsPass());
 
-  // Merge adjacent icmps into memcmp, then expand memcmp to loads/compares.
+  // Merge adjacent icmps into memcmp, then expand memcmp to loads/compares,
+  // and memory intrinsics to loops, inline code or library calls.
   // TODO: move this further up so that it can be optimized by GVN, etc.
   if (Opts.enable_mergeicmps)
     OptimizePM.addPass(MergeICmpsPass());
@@ -1586,7 +1588,9 @@ PassBuilder::buildModuleOptimizationPipeline(OptimizationLevel Level,
                           .speculateUnpredictables(true)
                           .hoistLoadsStoresWithCondFaulting(true)));
 
-  // Add the core optimizing pipeline.
+  // Add the core optimizing pipeline. ExpandMemIntrinsicsPass needs to know
+  // which library calls are available, which is a module analysis.
+  MPM.addPass(RequireAnalysisPass<LibcallLoweringModuleAnalysis, Module>());
   MPM.addPass(createModuleToFunctionPassAdaptor(
       std::move(OptimizePM), *PTO.EagerlyInvalidateAnalyses));
 
@@ -2275,7 +2279,8 @@ PassBuilder::buildLTODefaultPipeline(OptimizationLevel Level,
   // flattening of blocks.
   LateFPM.addPass(DivRemPairsPass());
 
-  // Merge adjacent icmps into memcmp, then expand memcmp to loads/compares.
+  // Merge adjacent icmps into memcmp, then expand memcmp to loads/compares,
+  // and memory intrinsics to loops, inline code or library calls.
   // TODO: move this further up so that it can be optimized by GVN, etc.
   if (Opts.enable_mergeicmps)
     LateFPM.addPass(MergeICmpsPass());
@@ -2287,6 +2292,9 @@ PassBuilder::buildLTODefaultPipeline(OptimizationLevel Level,
                                       .convertSwitchToArithmetic(true)
                                       .hoistCommonInsts(true)
                                       .speculateUnpredictables(true)));
+  // ExpandMemIntrinsicsPass needs to know which library calls are available,
+  // which is a module analysis.
+  MPM.addPass(RequireAnalysisPass<LibcallLoweringModuleAnalysis, Module>());
   MPM.addPass(createModuleToFunctionPassAdaptor(std::move(LateFPM)));
 
   // Drop bodies of available eternally objects to improve GlobalDCE.

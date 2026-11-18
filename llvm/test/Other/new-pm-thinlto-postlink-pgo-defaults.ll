@@ -146,6 +146,9 @@
 ; CHECK-O-NEXT: Running pass: EliminateAvailableExternallyPass
 ; CHECK-O-NEXT: Running pass: ReversePostOrderFunctionAttrsPass
 ; CHECK-O-NEXT: Running pass: RecomputeGlobalsAAPass
+; CHECK-O-NEXT: Running pass: RequireAnalysisPass<{{.*}}LibcallLoweringModuleAnalysis
+; CHECK-O-NEXT: Running analysis: LibcallLoweringModuleAnalysis
+; CHECK-O-NEXT: Running analysis: RuntimeLibraryAnalysis
 ; CHECK-O-NEXT: Running pass: DropUnnecessaryAssumesPass
 ; CHECK-O-NEXT: Running pass: Float2IntPass
 ; CHECK-O-NEXT: Running pass: LowerConstantIntrinsicsPass

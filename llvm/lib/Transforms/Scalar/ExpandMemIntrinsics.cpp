@@ -7,27 +7,35 @@
 //===----------------------------------------------------------------------===//
 //
 // This pass tries to expand memcmp() calls into optimally-sized loads and
-// compares for the target.
+// compares for the target, and expands memory intrinsics into loops, inline
+// code or library calls.
 //
 //===----------------------------------------------------------------------===//
 
 #include "llvm/Transforms/Scalar/ExpandMemIntrinsics.h"
 #include "ScalarOptions.h"
 #include "llvm/ADT/Statistic.h"
+#include "llvm/Analysis/AssumptionCache.h"
 #include "llvm/Analysis/ConstantFolding.h"
 #include "llvm/Analysis/DomTreeUpdater.h"
 #include "llvm/Analysis/LazyBlockFrequencyInfo.h"
+#include "llvm/Analysis/LibcallLoweringInfo.h"
 #include "llvm/Analysis/ProfileSummaryInfo.h"
 #include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/Analysis/TargetTransformInfo.h"
 #include "llvm/Analysis/ValueTracking.h"
+#include "llvm/IR/ConstantRange.h"
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
+#include "llvm/IR/IntrinsicInst.h"
+#include "llvm/IR/Module.h"
 #include "llvm/IR/PatternMatch.h"
 #include "llvm/IR/ProfDataUtils.h"
+#include "llvm/IR/RuntimeLibcalls.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
 #include "llvm/Transforms/Utils/Local.h"
+#include "llvm/Transforms/Utils/LowerMemIntrinsics.h"
 #include "llvm/Transforms/Utils/SizeOpts.h"
 #include <optional>
 
@@ -1082,10 +1090,324 @@ static PreservedAnalyses runImpl(Function &F, const TargetLibraryInfo *TLI,
 
 } // namespace
 
+//===----------------------------------------------------------------------===//
+// Memory intrinsic expansion
+//===----------------------------------------------------------------------===//
+
+// TODO: Should refine based on estimated number of accesses (e.g. does it
+// require splitting based on alignment)
+static bool shouldExpandMemIntrinsicWithSize(const ScalarOptions &Opts,
+                                             Value *Size,
+                                             const TargetTransformInfo &TTI) {
+  ConstantInt *CI = dyn_cast<ConstantInt>(Size);
+  if (!CI)
+    return true;
+  uint64_t Threshold = Opts.mem_intrinsic_expand_size.value_or(
+      TTI.getMaxMemIntrinsicInlineSizeThreshold());
+  uint64_t SizeVal = CI->getZExtValue();
+
+  // Treat a threshold of 0 as a special case to force expansion of all
+  // intrinsics, including size 0.
+  return SizeVal > Threshold || Threshold == 0;
+}
+
+static bool canEmitLibcall(const LibcallLoweringInfo &Libcalls,
+                           RTLIB::Libcall LC) {
+  // TODO: Should this consider the address space of the intrinsic?
+  return Libcalls.getLibcallImpl(LC) != RTLIB::Unsupported;
+}
+
+// Expand a memset whose length is not constant but is known to be small, which
+// is faster than calling the library.
+static bool tryExpandBoundedMemSet(const ScalarOptions &Opts,
+                                   MemSetInst *Memset,
+                                   const TargetTransformInfo &TTI,
+                                   AssumptionCache *AC) {
+  Value *Len = Memset->getLength();
+  Function *F = Memset->getFunction();
+  if (isa<Constant>(Len) || Memset->isVolatile() || F->hasOptNone() ||
+      F->hasMinSize())
+    return false;
+  uint64_t Threshold = Opts.bounded_memset_inline_size.value_or(
+      TTI.getMaxBoundedMemSetInlineSize());
+  if (!Threshold)
+    return false;
+
+  // Bounds from (1) assumptions, e.g. __builtin_assume(len <= 32)
+  // and (2) known bits and ranges on instructions themselves, and...
+  SimplifyQuery SQ(Memset->getDataLayout(), Memset);
+  SQ.AC = AC;
+  KnownBits Known = computeKnownBits(Len, SQ);
+  ConstantRange CR = computeConstantRangeIncludingKnownBits(
+      {Len, Known}, /*ForSigned=*/false, SQ);
+
+  // ... (3) range attr on the memset.
+  Attribute RangeAttr = Memset->getParamAttr(
+      Memset->getLengthUse().getOperandNo(), Attribute::Range);
+  if (RangeAttr.isValid())
+    CR = CR.intersectWith(RangeAttr.getRange());
+
+  if (CR.isEmptySet() || CR.getUnsignedMax().ugt(Threshold))
+    return false;
+
+  expandBoundedMemSet(Memset, CR.getUnsignedMin().getZExtValue(),
+                      CR.getUnsignedMax().getZExtValue(), Known);
+  return true;
+}
+
+// Return a value appropriate for use with the memset_pattern16 libcall, if
+// possible and if we know how. (Adapted from equivalent helper in
+// LoopIdiomRecognize).
+static Constant *
+getMemSetPattern16Value(MemSetPatternInst *Inst,
+                        const RTLIB::RuntimeLibcallsInfo &RTLCI) {
+  // TODO: This could check for UndefValue because it can be merged into any
+  // other valid pattern.
+
+  // Don't emit libcalls if a non-default address space is being used.
+  if (Inst->getRawDest()->getType()->getPointerAddressSpace() != 0)
+    return nullptr;
+
+  Value *V = Inst->getValue();
+  Type *VTy = V->getType();
+  const DataLayout &DL = Inst->getDataLayout();
+
+  if (!RTLCI.isAvailable(RTLIB::impl_memset_pattern16))
+    return nullptr;
+
+  // If the value isn't a constant, we can't promote it to being in a constant
+  // array.  We could theoretically do a store to an alloca or something, but
+  // that doesn't seem worthwhile.
+  Constant *C = dyn_cast<Constant>(V);
+  if (!C || isa<ConstantExpr>(C))
+    return nullptr;
+
+  // Only handle simple values that are a power of two bytes in size.
+  uint64_t Size = DL.getTypeSizeInBits(VTy);
+  if (!DL.typeSizeEqualsStoreSize(VTy) || !isPowerOf2_64(Size))
+    return nullptr;
+
+  // Don't care enough about darwin/ppc to implement this.
+  if (DL.isBigEndian())
+    return nullptr;
+
+  // Convert to size in bytes.
+  Size /= 8;
+
+  // TODO: If CI is larger than 16-bytes, we can try slicing it in half to see
+  // if the top and bottom are the same (e.g. for vectors and large integers).
+  if (Size > 16)
+    return nullptr;
+
+  // If the constant is exactly 16 bytes, just use it.
+  if (Size == 16)
+    return C;
+
+  // Otherwise, we'll use an array of the constants.
+  uint64_t ArraySize = 16 / Size;
+  ArrayType *AT = ArrayType::get(V->getType(), ArraySize);
+  return ConstantArray::get(AT, std::vector<Constant *>(ArraySize, C));
+}
+
+// Replace \p Memset with a call to memset_pattern16, with \p PatternValue in a
+// global.
+static void emitMemSetPattern16Call(
+    MemSetPatternInst *Memset, Constant *PatternValue,
+    const RTLIB::RuntimeLibcallsInfo &RTLCI,
+    DenseMap<Constant *, GlobalVariable *> *PatternGlobals) {
+  // FIXME: There is currently no profitability calculation for emitting
+  // the libcall vs expanding the memset.pattern directly.
+  IRBuilder<> Builder(Memset);
+  Module *M = Memset->getModule();
+  const DataLayout &DL = Memset->getDataLayout();
+
+  FunctionCallee MSP =
+      RTLCI.getOrInsertLibcallDecl(*M, RTLIB::impl_memset_pattern16);
+  Type *SizeTTy = MSP.getFunctionType()->getParamType(2);
+
+  // Otherwise we should form a memset_pattern16.  PatternValue is known
+  // to be an constant array of 16-bytes. Put the value into a mergable
+  // global.
+  assert(Memset->getRawDest()->getType()->getPointerAddressSpace() == 0 &&
+         "Should have skipped if non-zero AS");
+  GlobalVariable *GV =
+      PatternGlobals ? PatternGlobals->lookup(PatternValue) : nullptr;
+  if (!GV) {
+    GV = new GlobalVariable(*M, PatternValue->getType(), /*isConstant=*/true,
+                            GlobalValue::PrivateLinkage, PatternValue,
+                            ".memset_pattern");
+    GV->setUnnamedAddr(GlobalValue::UnnamedAddr::Global); // Ok to merge these.
+    // TODO: Consider relaxing alignment requirement.
+    GV->setAlignment(Align(16));
+    if (PatternGlobals)
+      (*PatternGlobals)[PatternValue] = GV;
+  }
+  Value *NumBytes = Builder.CreateMul(
+      ConstantInt::get(SizeTTy,
+                       DL.getTypeAllocSize(Memset->getValue()->getType())),
+      Builder.CreateZExtOrTrunc(Memset->getLength(), SizeTTy));
+  CallInst *MemsetPattern16Call =
+      Builder.CreateCall(MSP, {Memset->getRawDest(), GV, NumBytes});
+  MemsetPattern16Call->setCallingConv(
+      RTLCI.getLibcallImplCallingConv(RTLIB::impl_memset_pattern16));
+  MemsetPattern16Call->setAAMetadata(Memset->getAAMetadata());
+  // Preserve any call site attributes on the destination pointer
+  // argument (e.g. alignment).
+  AttrBuilder ArgAttrs(Memset->getContext(),
+                       Memset->getAttributes().getParamAttrs(0));
+  MemsetPattern16Call->setAttributes(
+      MemsetPattern16Call->getAttributes().addParamAttributes(
+          Memset->getContext(), 0, ArgAttrs));
+}
+
+// TODO: Handle atomic memcpy and memcpy.inline
+// TODO: Pass ScalarEvolution
+bool llvm::expandMemIntrinsic(
+    IntrinsicInst &II, MemIntrinsicExpansion Kind,
+    const TargetTransformInfo &TTI,
+    const ModuleLibcallLoweringInfo &ModuleLibcalls, AssumptionCache *AC,
+    DenseMap<Constant *, GlobalVariable *> *PatternGlobals) {
+  const LibcallLoweringInfo *Libcalls =
+      TTI.getLibcallLoweringInfo(ModuleLibcalls);
+  if (!Libcalls)
+    return false;
+
+  const ScalarOptions &Opts = getScalarOptions(*II.getFunction());
+  const bool ExpandAll = Kind == MemIntrinsicExpansion::All;
+
+  // Whether to expand a call of length \p Len that can't be lowered to a
+  // library call. Instruction selection lowers calls of constant length to
+  // straight-line code, so expanding those is an optimization only.
+  auto ShouldExpandWithoutLibcall = [&](Value *Len, bool ExpandConstantLen) {
+    return !isa<ConstantInt>(Len) ||
+           (ExpandConstantLen &&
+            shouldExpandMemIntrinsicWithSize(Opts, Len, TTI));
+  };
+
+  switch (II.getIntrinsicID()) {
+  case Intrinsic::memcpy: {
+    auto *Memcpy = cast<MemCpyInst>(&II);
+    if (Libcalls->getMemcpyImpl() != RTLIB::Unsupported ||
+        !ShouldExpandWithoutLibcall(Memcpy->getLength(), ExpandAll))
+      return false;
+
+    // TODO: For optsize, emit the loop into a separate function
+    expandMemCpyAsLoop(Memcpy, TTI);
+    Memcpy->eraseFromParent();
+    return true;
+  }
+  case Intrinsic::memcpy_inline: {
+    // Only expand llvm.memcpy.inline with non-constant length, leaving the
+    // SelectionDAG expansion for constant length memcpy intrinsics undisturbed.
+    auto *Memcpy = cast<MemCpyInst>(&II);
+    if (isa<ConstantInt>(Memcpy->getLength()))
+      return false;
+
+    expandMemCpyAsLoop(Memcpy, TTI);
+    Memcpy->eraseFromParent();
+    return true;
+  }
+  case Intrinsic::memmove: {
+    auto *Memmove = cast<MemMoveInst>(&II);
+    // FIXME: SPIR-V has no memmove libcall, but instruction selection lowers
+    // memmoves of any length. Memmoves larger than the size threshold have
+    // always been expanded for it though, so keep doing that even when only
+    // the required expansions are requested.
+    bool ExpandConstantLen =
+        ExpandAll || II.getModule()->getTargetTriple().isSPIRV();
+    if (canEmitLibcall(*Libcalls, RTLIB::MEMMOVE) ||
+        !ShouldExpandWithoutLibcall(Memmove->getLength(), ExpandConstantLen))
+      return false;
+
+    if (!expandMemMoveAsLoop(Memmove, TTI))
+      return false;
+    Memmove->eraseFromParent();
+    return true;
+  }
+  case Intrinsic::memset: {
+    auto *Memset = cast<MemSetInst>(&II);
+    if (ExpandAll && tryExpandBoundedMemSet(Opts, Memset, TTI, AC)) {
+      Memset->eraseFromParent();
+      return true;
+    }
+    if (canEmitLibcall(*Libcalls, RTLIB::MEMSET) ||
+        !ShouldExpandWithoutLibcall(Memset->getLength(), ExpandAll))
+      return false;
+
+    expandMemSetAsLoop(Memset, TTI);
+    Memset->eraseFromParent();
+    return true;
+  }
+  case Intrinsic::memset_inline: {
+    // Only expand llvm.memset.inline with non-constant length, leaving the
+    // SelectionDAG expansion for constant length memset intrinsics undisturbed.
+    auto *Memset = cast<MemSetInst>(&II);
+    if (isa<ConstantInt>(Memset->getLength()))
+      return false;
+
+    expandMemSetAsLoop(Memset, TTI);
+    Memset->eraseFromParent();
+    return true;
+  }
+  case Intrinsic::experimental_memset_pattern: {
+    // Instruction selection can't lower llvm.experimental.memset.pattern, so
+    // always expand it: into a memset_pattern16 call if that's possible and
+    // all expansions are requested, and into a loop otherwise.
+    auto *Memset = cast<MemSetPatternInst>(&II);
+    const RTLIB::RuntimeLibcallsInfo &RTLCI =
+        Libcalls->getRuntimeLibcallsInfo();
+    if (Constant *PatternValue =
+            ExpandAll ? getMemSetPattern16Value(Memset, RTLCI) : nullptr)
+      emitMemSetPattern16Call(Memset, PatternValue, RTLCI, PatternGlobals);
+    else
+      expandMemSetPatternAsLoop(Memset, TTI);
+    Memset->eraseFromParent();
+    return true;
+  }
+  default:
+    return false;
+  }
+}
+
+static bool expandMemIntrinsics(Function &F, const TargetTransformInfo &TTI,
+                                const ModuleLibcallLoweringInfo &ModuleLibcalls,
+                                FunctionAnalysisManager &FAM) {
+  SmallVector<IntrinsicInst *, 8> MemIntrinsics;
+  for (Instruction &I : instructions(F)) {
+    auto *II = dyn_cast<IntrinsicInst>(&I);
+    if (!II)
+      continue;
+    switch (II->getIntrinsicID()) {
+    case Intrinsic::memcpy:
+    case Intrinsic::memcpy_inline:
+    case Intrinsic::memmove:
+    case Intrinsic::memset:
+    case Intrinsic::memset_inline:
+    case Intrinsic::experimental_memset_pattern:
+      MemIntrinsics.push_back(II);
+      break;
+    default:
+      break;
+    }
+  }
+
+  if (MemIntrinsics.empty())
+    return false;
+
+  auto &AC = FAM.getResult<AssumptionAnalysis>(F);
+  DenseMap<Constant *, GlobalVariable *> PatternGlobals;
+  bool Changed = false;
+  for (IntrinsicInst *II : MemIntrinsics)
+    Changed |= expandMemIntrinsic(*II, MemIntrinsicExpansion::All, TTI,
+                                  ModuleLibcalls, &AC, &PatternGlobals);
+  return Changed;
+}
+
 PreservedAnalyses ExpandMemIntrinsicsPass::run(Function &F,
-                                        FunctionAnalysisManager &FAM) {
-  // Don't expand memcmp in sanitized functions — sanitizers intercept memcmp
-  // calls to check for memory errors, and expanding would bypass that.
+                                               FunctionAnalysisManager &FAM) {
+  // Don't expand memcmp or memory intrinsics in sanitized functions —
+  // sanitizers intercept these calls to check for memory errors, and expanding
+  // would bypass that.
   if (F.hasFnAttribute(Attribute::SanitizeAddress) ||
       F.hasFnAttribute(Attribute::SanitizeMemory) ||
       F.hasFnAttribute(Attribute::SanitizeThread) ||
@@ -1102,5 +1424,16 @@ PreservedAnalyses ExpandMemIntrinsicsPass::run(Function &F,
                                 : nullptr;
   auto *DT = FAM.getCachedResult<DominatorTreeAnalysis>(F);
 
-  return runImpl(F, &TLI, &TTI, PSI, BFI, DT);
+  PreservedAnalyses PA = runImpl(F, &TLI, &TTI, PSI, BFI, DT);
+
+  // Library call availability is a module analysis, which a function pass can
+  // only use when it's already computed. Without it, leave the memory
+  // intrinsics to PreISelIntrinsicLowering.
+  const auto *ModuleLibcalls =
+      FAM.getResult<ModuleAnalysisManagerFunctionProxy>(F)
+          .getCachedResult<LibcallLoweringModuleAnalysis>(*F.getParent());
+  if (ModuleLibcalls && expandMemIntrinsics(F, TTI, *ModuleLibcalls, FAM))
+    return PreservedAnalyses::none();
+
+  return PA;
 }

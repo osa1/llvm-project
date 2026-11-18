@@ -59,10 +59,12 @@ class OptimizationRemarkEmitter;
 class InterleavedAccessInfo;
 class ICmpInst;
 class IntrinsicInst;
+class LibcallLoweringInfo;
 class LoadInst;
 class Loop;
 class LoopInfo;
 class LoopVectorizationLegality;
+class ModuleLibcallLoweringInfo;
 class ProfileSummaryInfo;
 class RecurrenceDescriptor;
 class SCEV;
@@ -494,6 +496,12 @@ public:
   /// expanded inline instead of calling the library. Zero disables the
   /// expansion.
   LLVM_ABI uint64_t getMaxBoundedMemSetInlineSize() const;
+
+  /// \returns the library call lowering info for the subtarget of the function
+  /// this TTI was computed for, built on top of the module-level \p
+  /// ModuleLibcalls, or nullptr if the target is not known.
+  LLVM_ABI const LibcallLoweringInfo *
+  getLibcallLoweringInfo(const ModuleLibcallLoweringInfo &ModuleLibcalls) const;
 
   /// \return The estimated number of case clusters when lowering \p 'SI'.
   /// \p JTSize Set a jump table size only when \p SI is suitable for a jump

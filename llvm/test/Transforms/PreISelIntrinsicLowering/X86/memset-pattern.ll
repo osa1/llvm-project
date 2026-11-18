@@ -3,11 +3,6 @@
 
 ;.
 ; CHECK: @G = global i32 5
-; CHECK: @.memset_pattern = private unnamed_addr constant [2 x ptr] [ptr @G, ptr @G], align 16
-; CHECK: @.memset_pattern.1 = private unnamed_addr constant [2 x i64] [i64 -6148895925951734307, i64 -6148895925951734307], align 16
-; CHECK: @.memset_pattern.2 = private unnamed_addr constant [2 x i64] [i64 4614256656552045848, i64 4614256656552045848], align 16
-; CHECK: @.memset_pattern.3 = private unnamed_addr constant [8 x i16] [i16 -21555, i16 -21555, i16 -21555, i16 -21555, i16 -21555, i16 -21555, i16 -21555, i16 -21555], align 16
-; CHECK: @.memset_pattern.4 = private unnamed_addr constant i128 -113427455635030943652277463699152839203, align 16
 ;.
 define void @memset_pattern_i128_1_dynvalue(ptr %a, i128 %value) nounwind {
 ; CHECK-LABEL: define void @memset_pattern_i128_1_dynvalue(
@@ -30,7 +25,15 @@ define void @memset_pattern_i128_1_dynvalue(ptr %a, i128 %value) nounwind {
 define void @memset_pattern_i128_1(ptr %a, i128 %value) nounwind {
 ; CHECK-LABEL: define void @memset_pattern_i128_1(
 ; CHECK-SAME: ptr [[A:%.*]], i128 [[VALUE:%.*]]) #[[ATTR0]] {
-; CHECK-NEXT:    call void @memset_pattern16(ptr [[A]], ptr @.memset_pattern.4, i64 16)
+; CHECK-NEXT:    br label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY:.*]]
+; CHECK:       [[MEMSET_PATTERN_EXPANSION_MAIN_BODY]]:
+; CHECK-NEXT:    [[LOOP_INDEX:%.*]] = phi i64 [ 0, [[TMP0:%.*]] ], [ [[TMP2:%.*]], %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]] ]
+; CHECK-NEXT:    [[TMP1:%.*]] = getelementptr inbounds [16 x i8], ptr [[A]], i64 [[LOOP_INDEX]]
+; CHECK-NEXT:    store i128 -113427455635030943652277463699152839203, ptr [[TMP1]], align 1
+; CHECK-NEXT:    [[TMP2]] = add i64 [[LOOP_INDEX]], 1
+; CHECK-NEXT:    [[TMP3:%.*]] = icmp ult i64 [[TMP2]], 1
+; CHECK-NEXT:    br i1 [[TMP3]], label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]], label %[[MEMSET_PATTERN_POST_EXPANSION:.*]]
+; CHECK:       [[MEMSET_PATTERN_POST_EXPANSION]]:
 ; CHECK-NEXT:    ret void
 ;
   tail call void @llvm.experimental.memset.pattern(ptr %a, i128 u0xaaaaaaaabbbbbbbbccccccccdddddddd, i64 1, i1 false)
@@ -58,7 +61,15 @@ define void @memset_pattern_i128_1_nz_as(ptr addrspace(1) %a, i128 %value) nounw
 define void @memset_pattern_i128_1_align_attr(ptr align(16) %a, i128 %value) nounwind {
 ; CHECK-LABEL: define void @memset_pattern_i128_1_align_attr(
 ; CHECK-SAME: ptr align 16 [[A:%.*]], i128 [[VALUE:%.*]]) #[[ATTR0]] {
-; CHECK-NEXT:    call void @memset_pattern16(ptr align 16 [[A]], ptr @.memset_pattern.4, i64 16)
+; CHECK-NEXT:    br label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY:.*]]
+; CHECK:       [[MEMSET_PATTERN_EXPANSION_MAIN_BODY]]:
+; CHECK-NEXT:    [[LOOP_INDEX:%.*]] = phi i64 [ 0, [[TMP0:%.*]] ], [ [[TMP2:%.*]], %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]] ]
+; CHECK-NEXT:    [[TMP1:%.*]] = getelementptr inbounds [16 x i8], ptr [[A]], i64 [[LOOP_INDEX]]
+; CHECK-NEXT:    store i128 -113427455635030943652277463699152839203, ptr [[TMP1]], align 16
+; CHECK-NEXT:    [[TMP2]] = add i64 [[LOOP_INDEX]], 1
+; CHECK-NEXT:    [[TMP3:%.*]] = icmp ult i64 [[TMP2]], 1
+; CHECK-NEXT:    br i1 [[TMP3]], label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]], label %[[MEMSET_PATTERN_POST_EXPANSION:.*]]
+; CHECK:       [[MEMSET_PATTERN_POST_EXPANSION]]:
 ; CHECK-NEXT:    ret void
 ;
   tail call void @llvm.experimental.memset.pattern(ptr align(16) %a, i128 u0xaaaaaaaabbbbbbbbccccccccdddddddd, i64 1, i1 false)
@@ -68,7 +79,15 @@ define void @memset_pattern_i128_1_align_attr(ptr align(16) %a, i128 %value) nou
 define void @memset_pattern_i128_16(ptr %a) nounwind {
 ; CHECK-LABEL: define void @memset_pattern_i128_16(
 ; CHECK-SAME: ptr [[A:%.*]]) #[[ATTR0]] {
-; CHECK-NEXT:    call void @memset_pattern16(ptr [[A]], ptr @.memset_pattern.4, i64 256)
+; CHECK-NEXT:    br label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY:.*]]
+; CHECK:       [[MEMSET_PATTERN_EXPANSION_MAIN_BODY]]:
+; CHECK-NEXT:    [[LOOP_INDEX:%.*]] = phi i64 [ 0, [[TMP0:%.*]] ], [ [[TMP2:%.*]], %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]] ]
+; CHECK-NEXT:    [[TMP1:%.*]] = getelementptr inbounds [16 x i8], ptr [[A]], i64 [[LOOP_INDEX]]
+; CHECK-NEXT:    store i128 -113427455635030943652277463699152839203, ptr [[TMP1]], align 1
+; CHECK-NEXT:    [[TMP2]] = add i64 [[LOOP_INDEX]], 1
+; CHECK-NEXT:    [[TMP3:%.*]] = icmp ult i64 [[TMP2]], 16
+; CHECK-NEXT:    br i1 [[TMP3]], label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]], label %[[MEMSET_PATTERN_POST_EXPANSION:.*]]
+; CHECK:       [[MEMSET_PATTERN_POST_EXPANSION]]:
 ; CHECK-NEXT:    ret void
 ;
   tail call void @llvm.experimental.memset.pattern(ptr %a, i128 u0xaaaaaaaabbbbbbbbccccccccdddddddd, i64 16, i1 false)
@@ -78,8 +97,16 @@ define void @memset_pattern_i128_16(ptr %a) nounwind {
 define void @memset_pattern_i128_x(ptr %a, i64 %x) nounwind {
 ; CHECK-LABEL: define void @memset_pattern_i128_x(
 ; CHECK-SAME: ptr [[A:%.*]], i64 [[X:%.*]]) #[[ATTR0]] {
-; CHECK-NEXT:    [[TMP1:%.*]] = mul i64 16, [[X]]
-; CHECK-NEXT:    call void @memset_pattern16(ptr [[A]], ptr @.memset_pattern.4, i64 [[TMP1]])
+; CHECK-NEXT:    [[TMP1:%.*]] = icmp ne i64 [[X]], 0
+; CHECK-NEXT:    br i1 [[TMP1]], label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY:.*]], label %[[MEMSET_PATTERN_POST_EXPANSION:.*]]
+; CHECK:       [[MEMSET_PATTERN_EXPANSION_MAIN_BODY]]:
+; CHECK-NEXT:    [[LOOP_INDEX:%.*]] = phi i64 [ 0, [[TMP0:%.*]] ], [ [[TMP3:%.*]], %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]] ]
+; CHECK-NEXT:    [[TMP2:%.*]] = getelementptr inbounds [16 x i8], ptr [[A]], i64 [[LOOP_INDEX]]
+; CHECK-NEXT:    store i128 -113427455635030943652277463699152839203, ptr [[TMP2]], align 1
+; CHECK-NEXT:    [[TMP3]] = add i64 [[LOOP_INDEX]], 1
+; CHECK-NEXT:    [[TMP4:%.*]] = icmp ult i64 [[TMP3]], [[X]]
+; CHECK-NEXT:    br i1 [[TMP4]], label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]], label %[[MEMSET_PATTERN_POST_EXPANSION]]
+; CHECK:       [[MEMSET_PATTERN_POST_EXPANSION]]:
 ; CHECK-NEXT:    ret void
 ;
   tail call void @llvm.experimental.memset.pattern(ptr %a, i128 u0xaaaaaaaabbbbbbbbccccccccdddddddd, i64 %x, i1 false)
@@ -108,8 +135,16 @@ define void @memset_pattern_i128_x_nonzero_as(ptr addrspace(10) %a, i64 %x) noun
 define void @memset_pattern_i16_x(ptr %a, i64 %x) nounwind {
 ; CHECK-LABEL: define void @memset_pattern_i16_x(
 ; CHECK-SAME: ptr [[A:%.*]], i64 [[X:%.*]]) #[[ATTR0]] {
-; CHECK-NEXT:    [[TMP1:%.*]] = mul i64 2, [[X]]
-; CHECK-NEXT:    call void @memset_pattern16(ptr [[A]], ptr @.memset_pattern.3, i64 [[TMP1]])
+; CHECK-NEXT:    [[TMP1:%.*]] = icmp ne i64 [[X]], 0
+; CHECK-NEXT:    br i1 [[TMP1]], label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY:.*]], label %[[MEMSET_PATTERN_POST_EXPANSION:.*]]
+; CHECK:       [[MEMSET_PATTERN_EXPANSION_MAIN_BODY]]:
+; CHECK-NEXT:    [[LOOP_INDEX:%.*]] = phi i64 [ 0, [[TMP0:%.*]] ], [ [[TMP3:%.*]], %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]] ]
+; CHECK-NEXT:    [[TMP2:%.*]] = getelementptr inbounds [2 x i8], ptr [[A]], i64 [[LOOP_INDEX]]
+; CHECK-NEXT:    store i16 -21555, ptr [[TMP2]], align 1
+; CHECK-NEXT:    [[TMP3]] = add i64 [[LOOP_INDEX]], 1
+; CHECK-NEXT:    [[TMP4:%.*]] = icmp ult i64 [[TMP3]], [[X]]
+; CHECK-NEXT:    br i1 [[TMP4]], label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]], label %[[MEMSET_PATTERN_POST_EXPANSION]]
+; CHECK:       [[MEMSET_PATTERN_POST_EXPANSION]]:
 ; CHECK-NEXT:    ret void
 ;
   tail call void @llvm.experimental.memset.pattern(ptr %a, i16 u0xabcd, i64 %x, i1 false)
@@ -119,8 +154,16 @@ define void @memset_pattern_i16_x(ptr %a, i64 %x) nounwind {
 define void @memset_pattern_i64_x(ptr %a, i64 %x) nounwind {
 ; CHECK-LABEL: define void @memset_pattern_i64_x(
 ; CHECK-SAME: ptr [[A:%.*]], i64 [[X:%.*]]) #[[ATTR0]] {
-; CHECK-NEXT:    [[TMP1:%.*]] = mul i64 8, [[X]]
-; CHECK-NEXT:    call void @memset_pattern16(ptr [[A]], ptr @.memset_pattern.1, i64 [[TMP1]])
+; CHECK-NEXT:    [[TMP1:%.*]] = icmp ne i64 [[X]], 0
+; CHECK-NEXT:    br i1 [[TMP1]], label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY:.*]], label %[[MEMSET_PATTERN_POST_EXPANSION:.*]]
+; CHECK:       [[MEMSET_PATTERN_EXPANSION_MAIN_BODY]]:
+; CHECK-NEXT:    [[LOOP_INDEX:%.*]] = phi i64 [ 0, [[TMP0:%.*]] ], [ [[TMP3:%.*]], %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]] ]
+; CHECK-NEXT:    [[TMP2:%.*]] = getelementptr inbounds [8 x i8], ptr [[A]], i64 [[LOOP_INDEX]]
+; CHECK-NEXT:    store i64 -6148895925951734307, ptr [[TMP2]], align 1
+; CHECK-NEXT:    [[TMP3]] = add i64 [[LOOP_INDEX]], 1
+; CHECK-NEXT:    [[TMP4:%.*]] = icmp ult i64 [[TMP3]], [[X]]
+; CHECK-NEXT:    br i1 [[TMP4]], label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]], label %[[MEMSET_PATTERN_POST_EXPANSION]]
+; CHECK:       [[MEMSET_PATTERN_POST_EXPANSION]]:
 ; CHECK-NEXT:    ret void
 ;
   tail call void @llvm.experimental.memset.pattern(ptr %a, i64 u0xaaaabbbbccccdddd, i64 %x, i1 false)
@@ -131,7 +174,15 @@ define void @memset_pattern_i64_x(ptr %a, i64 %x) nounwind {
 define void @memset_pattern_i64_128_tbaa(ptr %a) nounwind {
 ; CHECK-LABEL: define void @memset_pattern_i64_128_tbaa(
 ; CHECK-SAME: ptr [[A:%.*]]) #[[ATTR0]] {
-; CHECK-NEXT:    call void @memset_pattern16(ptr [[A]], ptr @.memset_pattern.2, i64 1024), !tbaa [[DOUBLE_TBAA0:![0-9]+]]
+; CHECK-NEXT:    br label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY:.*]]
+; CHECK:       [[MEMSET_PATTERN_EXPANSION_MAIN_BODY]]:
+; CHECK-NEXT:    [[LOOP_INDEX:%.*]] = phi i64 [ 0, [[TMP0:%.*]] ], [ [[TMP2:%.*]], %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]] ]
+; CHECK-NEXT:    [[TMP1:%.*]] = getelementptr inbounds [8 x i8], ptr [[A]], i64 [[LOOP_INDEX]]
+; CHECK-NEXT:    store i64 4614256656552045848, ptr [[TMP1]], align 1
+; CHECK-NEXT:    [[TMP2]] = add i64 [[LOOP_INDEX]], 1
+; CHECK-NEXT:    [[TMP3:%.*]] = icmp ult i64 [[TMP2]], 128
+; CHECK-NEXT:    br i1 [[TMP3]], label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]], label %[[MEMSET_PATTERN_POST_EXPANSION:.*]]
+; CHECK:       [[MEMSET_PATTERN_POST_EXPANSION]]:
 ; CHECK-NEXT:    ret void
 ;
   tail call void @llvm.experimental.memset.pattern(ptr %a, i64 u0x400921fb54442d18, i64 128, i1 false), !tbaa !5
@@ -146,9 +197,17 @@ define void @memset_pattern_i64_128_tbaa(ptr %a) nounwind {
 define void @memset_pattern_i64_narrow_idx(ptr %a, i32 %x) nounwind {
 ; CHECK-LABEL: define void @memset_pattern_i64_narrow_idx(
 ; CHECK-SAME: ptr [[A:%.*]], i32 [[X:%.*]]) #[[ATTR0]] {
-; CHECK-NEXT:    [[TMP1:%.*]] = zext i32 [[X]] to i64
-; CHECK-NEXT:    [[TMP2:%.*]] = mul i64 8, [[TMP1]]
-; CHECK-NEXT:    call void @memset_pattern16(ptr [[A]], ptr @.memset_pattern.1, i64 [[TMP2]])
+; CHECK-NEXT:    [[TMP1:%.*]] = icmp ne i32 [[X]], 0
+; CHECK-NEXT:    br i1 [[TMP1]], label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY:.*]], label %[[MEMSET_PATTERN_POST_EXPANSION:.*]]
+; CHECK:       [[MEMSET_PATTERN_EXPANSION_MAIN_BODY]]:
+; CHECK-NEXT:    [[LOOP_INDEX:%.*]] = phi i32 [ 0, [[TMP0:%.*]] ], [ [[TMP4:%.*]], %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]] ]
+; CHECK-NEXT:    [[TMP2:%.*]] = sext i32 [[LOOP_INDEX]] to i64
+; CHECK-NEXT:    [[TMP3:%.*]] = getelementptr inbounds [8 x i8], ptr [[A]], i64 [[TMP2]]
+; CHECK-NEXT:    store i64 -6148895925951734307, ptr [[TMP3]], align 1
+; CHECK-NEXT:    [[TMP4]] = add i32 [[LOOP_INDEX]], 1
+; CHECK-NEXT:    [[TMP5:%.*]] = icmp ult i32 [[TMP4]], [[X]]
+; CHECK-NEXT:    br i1 [[TMP5]], label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]], label %[[MEMSET_PATTERN_POST_EXPANSION]]
+; CHECK:       [[MEMSET_PATTERN_POST_EXPANSION]]:
 ; CHECK-NEXT:    ret void
 ;
   tail call void @llvm.experimental.memset.pattern(ptr %a, i64 u0xaaaabbbbccccdddd, i32 %x, i1 false)
@@ -158,9 +217,17 @@ define void @memset_pattern_i64_narrow_idx(ptr %a, i32 %x) nounwind {
 define void @memset_pattern_i64_wide_idx(ptr %a, i128 %x) nounwind {
 ; CHECK-LABEL: define void @memset_pattern_i64_wide_idx(
 ; CHECK-SAME: ptr [[A:%.*]], i128 [[X:%.*]]) #[[ATTR0]] {
-; CHECK-NEXT:    [[TMP1:%.*]] = trunc i128 [[X]] to i64
-; CHECK-NEXT:    [[TMP2:%.*]] = mul i64 8, [[TMP1]]
-; CHECK-NEXT:    call void @memset_pattern16(ptr [[A]], ptr @.memset_pattern.1, i64 [[TMP2]])
+; CHECK-NEXT:    [[TMP1:%.*]] = icmp ne i128 [[X]], 0
+; CHECK-NEXT:    br i1 [[TMP1]], label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY:.*]], label %[[MEMSET_PATTERN_POST_EXPANSION:.*]]
+; CHECK:       [[MEMSET_PATTERN_EXPANSION_MAIN_BODY]]:
+; CHECK-NEXT:    [[LOOP_INDEX:%.*]] = phi i128 [ 0, [[TMP0:%.*]] ], [ [[TMP4:%.*]], %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]] ]
+; CHECK-NEXT:    [[TMP2:%.*]] = trunc nsw i128 [[LOOP_INDEX]] to i64
+; CHECK-NEXT:    [[TMP3:%.*]] = getelementptr inbounds [8 x i8], ptr [[A]], i64 [[TMP2]]
+; CHECK-NEXT:    store i64 -6148895925951734307, ptr [[TMP3]], align 1
+; CHECK-NEXT:    [[TMP4]] = add i128 [[LOOP_INDEX]], 1
+; CHECK-NEXT:    [[TMP5:%.*]] = icmp ult i128 [[TMP4]], [[X]]
+; CHECK-NEXT:    br i1 [[TMP5]], label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]], label %[[MEMSET_PATTERN_POST_EXPANSION]]
+; CHECK:       [[MEMSET_PATTERN_POST_EXPANSION]]:
 ; CHECK-NEXT:    ret void
 ;
   tail call void @llvm.experimental.memset.pattern(ptr %a, i64 u0xaaaabbbbccccdddd, i128 %x, i1 false)
@@ -172,7 +239,15 @@ define void @memset_pattern_i64_wide_idx(ptr %a, i128 %x) nounwind {
 define void @memset_pattern_i64_16_fromptr(ptr %a) nounwind {
 ; CHECK-LABEL: define void @memset_pattern_i64_16_fromptr(
 ; CHECK-SAME: ptr [[A:%.*]]) #[[ATTR0]] {
-; CHECK-NEXT:    call void @memset_pattern16(ptr [[A]], ptr @.memset_pattern, i64 128)
+; CHECK-NEXT:    br label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY:.*]]
+; CHECK:       [[MEMSET_PATTERN_EXPANSION_MAIN_BODY]]:
+; CHECK-NEXT:    [[LOOP_INDEX:%.*]] = phi i64 [ 0, [[TMP0:%.*]] ], [ [[TMP2:%.*]], %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]] ]
+; CHECK-NEXT:    [[TMP1:%.*]] = getelementptr inbounds [8 x i8], ptr [[A]], i64 [[LOOP_INDEX]]
+; CHECK-NEXT:    store ptr @G, ptr [[TMP1]], align 1
+; CHECK-NEXT:    [[TMP2]] = add i64 [[LOOP_INDEX]], 1
+; CHECK-NEXT:    [[TMP3:%.*]] = icmp ult i64 [[TMP2]], 16
+; CHECK-NEXT:    br i1 [[TMP3]], label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]], label %[[MEMSET_PATTERN_POST_EXPANSION:.*]]
+; CHECK:       [[MEMSET_PATTERN_POST_EXPANSION]]:
 ; CHECK-NEXT:    ret void
 ;
   tail call void @llvm.experimental.memset.pattern(ptr %a, ptr @G, i64 16, i1 false)
@@ -182,8 +257,16 @@ define void @memset_pattern_i64_16_fromptr(ptr %a) nounwind {
 define void @memset_pattern_i64_x_fromptr(ptr %a, i64 %x) nounwind {
 ; CHECK-LABEL: define void @memset_pattern_i64_x_fromptr(
 ; CHECK-SAME: ptr [[A:%.*]], i64 [[X:%.*]]) #[[ATTR0]] {
-; CHECK-NEXT:    [[TMP2:%.*]] = mul i64 8, [[X]]
-; CHECK-NEXT:    call void @memset_pattern16(ptr [[A]], ptr @.memset_pattern, i64 [[TMP2]])
+; CHECK-NEXT:    [[TMP1:%.*]] = icmp ne i64 [[X]], 0
+; CHECK-NEXT:    br i1 [[TMP1]], label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY:.*]], label %[[MEMSET_PATTERN_POST_EXPANSION:.*]]
+; CHECK:       [[MEMSET_PATTERN_EXPANSION_MAIN_BODY]]:
+; CHECK-NEXT:    [[LOOP_INDEX:%.*]] = phi i64 [ 0, [[TMP0:%.*]] ], [ [[TMP3:%.*]], %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]] ]
+; CHECK-NEXT:    [[TMP2:%.*]] = getelementptr inbounds [8 x i8], ptr [[A]], i64 [[LOOP_INDEX]]
+; CHECK-NEXT:    store ptr @G, ptr [[TMP2]], align 1
+; CHECK-NEXT:    [[TMP3]] = add i64 [[LOOP_INDEX]], 1
+; CHECK-NEXT:    [[TMP4:%.*]] = icmp ult i64 [[TMP3]], [[X]]
+; CHECK-NEXT:    br i1 [[TMP4]], label %[[MEMSET_PATTERN_EXPANSION_MAIN_BODY]], label %[[MEMSET_PATTERN_POST_EXPANSION]]
+; CHECK:       [[MEMSET_PATTERN_POST_EXPANSION]]:
 ; CHECK-NEXT:    ret void
 ;
   tail call void @llvm.experimental.memset.pattern(ptr %a, ptr @G, i64 %x, i1 false)
@@ -214,10 +297,4 @@ define void @memset_pattern_i64_x_fromnonconstptr(ptr %a, i64 %x, ptr %p) nounwi
 ;.
 ; CHECK: attributes #[[ATTR0]] = { nounwind }
 ; CHECK: attributes #[[ATTR1:[0-9]+]] = { nocallback nofree nosync nounwind willreturn memory(argmem: write) }
-; CHECK: attributes #[[ATTR2:[0-9]+]] = { nocallback nofree nosync nounwind willreturn memory(argmem: readwrite) }
-;.
-; CHECK: [[DOUBLE_TBAA0]] = !{[[META1:![0-9]+]], [[META1]], i64 0}
-; CHECK: [[META1]] = !{!"double", [[META2:![0-9]+]], i64 0}
-; CHECK: [[META2]] = !{!"omnipotent char", [[META3:![0-9]+]], i64 0}
-; CHECK: [[META3]] = !{!"Simple C++ TBAA"}
 ;.

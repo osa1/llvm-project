@@ -28,6 +28,7 @@
 #include "llvm/Analysis/TargetTransformInfoImpl.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/CodeGen/ISDOpcodes.h"
+#include "llvm/CodeGen/LibcallLoweringInfo.h"
 #include "llvm/CodeGen/TargetLowering.h"
 #include "llvm/CodeGen/TargetSubtargetInfo.h"
 #include "llvm/CodeGen/ValueTypes.h"
@@ -400,6 +401,11 @@ protected:
   using TargetTransformInfoImplBase::getScalarizationOverhead;
 
 public:
+  const LibcallLoweringInfo *getLibcallLoweringInfo(
+      const ModuleLibcallLoweringInfo &ModuleLibcalls) const override {
+    return &llvm::getLibcallLowering(ModuleLibcalls, *getST());
+  }
+
   /// \name Scalar TTI Implementations
   /// @{
   bool allowsMisalignedMemoryAccesses(LLVMContext &Context, unsigned BitWidth,

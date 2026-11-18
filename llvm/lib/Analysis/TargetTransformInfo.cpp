@@ -1452,6 +1452,11 @@ uint64_t TargetTransformInfo::getMaxBoundedMemSetInlineSize() const {
   return TTIImpl->getMaxBoundedMemSetInlineSize();
 }
 
+const LibcallLoweringInfo *TargetTransformInfo::getLibcallLoweringInfo(
+    const ModuleLibcallLoweringInfo &ModuleLibcalls) const {
+  return TTIImpl->getLibcallLoweringInfo(ModuleLibcalls);
+}
+
 InstructionCost TargetTransformInfo::getArithmeticReductionCost(
     unsigned Opcode, VectorType *Ty, std::optional<FastMathFlags> FMF,
     TTI::TargetCostKind CostKind) const {

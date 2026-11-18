@@ -97,6 +97,14 @@ defm : ValueField<"earlycse-mssa-optimization-cap", "unsigned", "500",
   "Enable imprecision in EarlyCSE in pathological cases, in exchange for faster compile. Caps the MemorySSA clobbering calls">;
 
 // ExpandMemIntrinsics.cpp
+// Overrides TargetTransformInfo::getMaxBoundedMemSetInlineSize.
+defm : OptionalValueField<"bounded-memset-inline-size", "uint64_t",
+  "Set maximum bound of a variable-length memset to expand inline">;
+// Calls of known size larger than this are expanded, if the target can't lower
+// them to a library call. Overrides
+// TargetTransformInfo::getMaxMemIntrinsicInlineSizeThreshold.
+defm : OptionalValueField<"mem-intrinsic-expand-size", "uint64_t",
+  "Set minimum mem intrinsic size to expand in IR">;
 defm : OptionalValueField<"max-loads-per-memcmp", "unsigned",
   "Set maximum number of loads used in expanded memcmp">;
 defm : OptionalValueField<"max-loads-per-memcmp-opt-size", "unsigned",

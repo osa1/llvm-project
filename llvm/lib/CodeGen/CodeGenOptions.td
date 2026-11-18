@@ -464,17 +464,6 @@ defm : ValueField<"postra-sched-debugmod", "int", "0",
   "Debug control MBBs that are scheduled">;
 }
 
-// PreISelIntrinsicLowering.cpp
-// Maximum bound of a memset with non-constant length for it to be expanded
-// inline. Overrides TargetTransformInfo::getMaxBoundedMemSetInlineSize.
-defm : OptionalValueField<"bounded-memset-inline-size", "uint64_t",
-  "Set maximum bound of a variable-length memset to expand inline">;
-// Threshold to leave statically sized memory intrinsic calls. Calls of known
-// size larger than this will be expanded by the pass. Calls of unknown or
-// lower size will be left for expansion in codegen.
-defm : OptionalValueField<"mem-intrinsic-expand-size", "int64_t",
-  "Set minimum mem intrinsic size to expand in IR">;
-
 // RegisterCoalescer.cpp
 // Temporary flag to test global copy optimization.
 defm : OptionalBoolField<"join-globalcopies",

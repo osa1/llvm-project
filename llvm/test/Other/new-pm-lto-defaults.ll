@@ -152,6 +152,9 @@
 ; CHECK-O23-NEXT: Running pass: JumpThreadingPass on foo
 ; CHECK-O23-NEXT: Running pass: LowerTypeTestsPass
 ; CHECK-O-NEXT: Running pass: DropTypeTestsPass
+; CHECK-O23-NEXT: Running pass: RequireAnalysisPass<{{.*}}LibcallLoweringModuleAnalysis
+; CHECK-O23-NEXT: Running analysis: LibcallLoweringModuleAnalysis
+; CHECK-O23-NEXT: Running analysis: RuntimeLibraryAnalysis
 ; CHECK-O23-NEXT: Running pass: LoopSink
 ; CHECK-O23-NEXT: Running pass: DivRemPairs
 ; CHECK-O23-NEXT: Running pass: MergeICmpsPass
