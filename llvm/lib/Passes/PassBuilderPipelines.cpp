@@ -101,7 +101,7 @@
 #include "llvm/Transforms/Scalar/DivRemPairs.h"
 #include "llvm/Transforms/Scalar/DropUnnecessaryAssumes.h"
 #include "llvm/Transforms/Scalar/EarlyCSE.h"
-#include "llvm/Transforms/Scalar/ExpandMemCmp.h"
+#include "llvm/Transforms/Scalar/ExpandMemIntrinsics.h"
 #include "llvm/Transforms/Scalar/Float2Int.h"
 #include "llvm/Transforms/Scalar/GVN.h"
 #include "llvm/Transforms/Scalar/GVNHoist.h"
@@ -1571,7 +1571,7 @@ PassBuilder::buildModuleOptimizationPipeline(OptimizationLevel Level,
   // TODO: move this further up so that it can be optimized by GVN, etc.
   if (Opts.enable_mergeicmps)
     OptimizePM.addPass(MergeICmpsPass());
-  OptimizePM.addPass(ExpandMemCmpPass());
+  OptimizePM.addPass(ExpandMemIntrinsicsPass());
 
   // Try to annotate calls that were created during optimization.
   OptimizePM.addPass(
@@ -2279,7 +2279,7 @@ PassBuilder::buildLTODefaultPipeline(OptimizationLevel Level,
   // TODO: move this further up so that it can be optimized by GVN, etc.
   if (Opts.enable_mergeicmps)
     LateFPM.addPass(MergeICmpsPass());
-  LateFPM.addPass(ExpandMemCmpPass());
+  LateFPM.addPass(ExpandMemIntrinsicsPass());
 
   // Delete basic blocks, which optimization passes may have killed.
   LateFPM.addPass(SimplifyCFGPass(SimplifyCFGOptions()

@@ -33,7 +33,7 @@ static_library("Scalar") {
     "DivRemPairs.cpp",
     "DropUnnecessaryAssumes.cpp",
     "EarlyCSE.cpp",
-    "ExpandMemCmp.cpp",
+    "ExpandMemIntrinsics.cpp",
     "FlattenCFGPass.cpp",
     "Float2Int.cpp",
     "GVN.cpp",

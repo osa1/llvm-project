@@ -96,7 +96,7 @@ defm : BoolField<"earlycse-debug-hash", "false",
 defm : ValueField<"earlycse-mssa-optimization-cap", "unsigned", "500",
   "Enable imprecision in EarlyCSE in pathological cases, in exchange for faster compile. Caps the MemorySSA clobbering calls">;
 
-// ExpandMemCmp.cpp
+// ExpandMemIntrinsics.cpp
 defm : OptionalValueField<"max-loads-per-memcmp", "unsigned",
   "Set maximum number of loads used in expanded memcmp">;
 defm : OptionalValueField<"max-loads-per-memcmp-opt-size", "unsigned",

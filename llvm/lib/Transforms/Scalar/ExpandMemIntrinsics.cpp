@@ -1,4 +1,4 @@
-//===--- ExpandMemCmp.cpp - Expand memcmp() to load/stores ----------------===//
+//===- ExpandMemIntrinsics.cpp - Expand memory intrinsics and calls -------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -11,7 +11,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "llvm/Transforms/Scalar/ExpandMemCmp.h"
+#include "llvm/Transforms/Scalar/ExpandMemIntrinsics.h"
 #include "ScalarOptions.h"
 #include "llvm/ADT/Statistic.h"
 #include "llvm/Analysis/ConstantFolding.h"
@@ -34,7 +34,7 @@
 using namespace llvm;
 using namespace llvm::PatternMatch;
 
-#define DEBUG_TYPE "expand-memcmp"
+#define DEBUG_TYPE "expand-mem-intrinsics"
 
 STATISTIC(NumMemCmpCalls, "Number of memcmp calls");
 STATISTIC(NumMemCmpNotConstant, "Number of memcmp calls without constant size");
@@ -1082,7 +1082,7 @@ static PreservedAnalyses runImpl(Function &F, const TargetLibraryInfo *TLI,
 
 } // namespace
 
-PreservedAnalyses ExpandMemCmpPass::run(Function &F,
+PreservedAnalyses ExpandMemIntrinsicsPass::run(Function &F,
                                         FunctionAnalysisManager &FAM) {
   // Don't expand memcmp in sanitized functions — sanitizers intercept memcmp
   // calls to check for memory errors, and expanding would bypass that.

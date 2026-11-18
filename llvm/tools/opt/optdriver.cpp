@@ -372,7 +372,7 @@ static bool shouldPinPassToLegacyPM(StringRef Pass) {
       "expand-reductions",
       "indirectbr-expand",
       "generic-to-nvvm",
-      "expand-memcmp",
+      "expand-mem-intrinsics",
       "loop-reduce",
       "lower-amx-type",
       "lower-amx-intrinsics",

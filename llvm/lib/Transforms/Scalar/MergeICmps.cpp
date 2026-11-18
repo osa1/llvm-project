@@ -37,7 +37,7 @@
 //      return memcmp(this, &o, 8) == 0;
 //    }
 //
-//  Which will later be expanded (ExpandMemCmp) as a single 8-bytes icmp.
+//  Which will later be expanded (ExpandMemIntrinsics) as a single 8-bytes icmp.
 //
 //===----------------------------------------------------------------------===//
 
