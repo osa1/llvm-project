@@ -568,6 +568,13 @@ struct GVNPassImpl::AvailableValue {
     return cast<SelectInst>(Val);
   }
 
+  /// Returns true if materializing this value for a load of type \p LoadTy
+  /// requires a new load from the source of a memcpy/memmove.
+  bool needsMemTransferSourceLoad(Type *LoadTy, const DataLayout &DL) const {
+    return isMemIntrinValue() &&
+           isMemTransferSourceLoad(getMemIntrinValue(), Offset, LoadTy, DL);
+  }
+
   /// Emit code at the specified insertion point to adjust the value defined
   /// here to the specified type. This handles various coercion cases.
   Value *MaterializeAdjustedValue(LoadInst *Load, Instruction *InsertPt,
@@ -1494,7 +1501,7 @@ Value *AvailableValue::MaterializeAdjustedValue(LoadInst *Load,
     }
   } else if (isMemIntrinValue()) {
     MemIntrinsic *MI = getMemIntrinValue();
-    if (isMemTransferSourceLoad(MI, Offset, LoadTy, DL))
+    if (needsMemTransferSourceLoad(LoadTy, DL))
       Res = GVN.materializeMemTransferSourceLoad(cast<MemTransferInst>(MI),
                                                  Offset, Load);
     else
@@ -2557,6 +2564,21 @@ bool GVNPassImpl::processNonLocalLoad(LoadInst *Load,
   if (!isLoadPREEnabled())
     return Changed;
   if (!isLoadInLoopPREEnabled() && LI->getLoopFor(Load->getParent()))
+    return Changed;
+
+  // A value forwarded from the source of a memcpy/memmove is materialized by a
+  // new load before the transfer, so on that path it is not cheaper than the
+  // load it replaces. PRE would then remove no load from that path, while
+  // still inserting loads in the other predecessors and phis to merge them,
+  // so treat such blocks as unavailable for PRE.
+  const DataLayout &DL = Load->getDataLayout();
+  erase_if(ValuesPerBlock, [&](const AvailableValueInBlock &AVB) {
+    if (!AVB.AV.needsMemTransferSourceLoad(Load->getType(), DL))
+      return false;
+    UnavailableBlocks.push_back(AVB.BB);
+    return true;
+  });
+  if (ValuesPerBlock.empty())
     return Changed;
 
   if (performLoopLoadPRE(Load, ValuesPerBlock, UnavailableBlocks) ||

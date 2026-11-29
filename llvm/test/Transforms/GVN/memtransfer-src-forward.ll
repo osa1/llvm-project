@@ -156,24 +156,20 @@ define i32 @local_dest(ptr noalias %b) {
   ret i32 %v
 }
 
-; The value is available on one path only (load PRE).
+; The value is available from the copy on one path only. Load PRE would load
+; from the source on that path and from %a on the other, removing no load from
+; either path, so it is not done.
 define i32 @diamond(ptr noalias %a, ptr noalias %b, i1 %c) {
 ; CHECK-LABEL: define i32 @diamond(
 ; CHECK-SAME: ptr noalias [[A:%.*]], ptr noalias [[B:%.*]], i1 [[C:%.*]]) {
 ; CHECK-NEXT:  [[ENTRY:.*:]]
-; CHECK-NEXT:    br i1 [[C]], label %[[THEN:.*]], label %[[ENTRY_JOIN_CRIT_EDGE:.*]]
-; CHECK:       [[ENTRY_JOIN_CRIT_EDGE]]:
-; CHECK-NEXT:    [[PA_PHI_TRANS_INSERT:%.*]] = getelementptr i8, ptr [[A]], i64 12
-; CHECK-NEXT:    [[V_PRE:%.*]] = load i32, ptr [[PA_PHI_TRANS_INSERT]], align 4
-; CHECK-NEXT:    br label %[[JOIN:.*]]
+; CHECK-NEXT:    br i1 [[C]], label %[[THEN:.*]], label %[[JOIN:.*]]
 ; CHECK:       [[THEN]]:
-; CHECK-NEXT:    [[B_MEMSRC_GEP:%.*]] = getelementptr inbounds i8, ptr [[B]], i64 12
-; CHECK-NEXT:    [[V_MEMSRC:%.*]] = load i32, ptr [[B_MEMSRC_GEP]], align 1
 ; CHECK-NEXT:    call void @llvm.memcpy.p0.p0.i64(ptr [[A]], ptr [[B]], i64 32, i1 false)
 ; CHECK-NEXT:    br label %[[JOIN]]
 ; CHECK:       [[JOIN]]:
-; CHECK-NEXT:    [[V:%.*]] = phi i32 [ [[V_PRE]], %[[ENTRY_JOIN_CRIT_EDGE]] ], [ [[V_MEMSRC]], %[[THEN]] ]
 ; CHECK-NEXT:    [[PA:%.*]] = getelementptr i8, ptr [[A]], i64 12
+; CHECK-NEXT:    [[V:%.*]] = load i32, ptr [[PA]], align 4
 ; CHECK-NEXT:    ret i32 [[V]]
 ;
 entry:
@@ -183,6 +179,40 @@ then:
   br label %join
 join:
   %pa = getelementptr i8, ptr %a, i64 12
+  %v = load i32, ptr %pa
+  ret i32 %v
+}
+
+; The value is available from the copy on one path and from a store on the
+; other, so the load is fully redundant and is replaced by a phi.
+define i32 @copy_or_store(ptr noalias %a, ptr noalias %b, i1 %c) {
+; CHECK-LABEL: define i32 @copy_or_store(
+; CHECK-SAME: ptr noalias [[A:%.*]], ptr noalias [[B:%.*]], i1 [[C:%.*]]) {
+; CHECK-NEXT:  [[ENTRY:.*:]]
+; CHECK-NEXT:    [[PA:%.*]] = getelementptr i8, ptr [[A]], i64 12
+; CHECK-NEXT:    br i1 [[C]], label %[[THEN:.*]], label %[[ELSE:.*]]
+; CHECK:       [[THEN]]:
+; CHECK-NEXT:    [[B_MEMSRC_GEP:%.*]] = getelementptr inbounds i8, ptr [[B]], i64 12
+; CHECK-NEXT:    [[V_MEMSRC:%.*]] = load i32, ptr [[B_MEMSRC_GEP]], align 1
+; CHECK-NEXT:    call void @llvm.memcpy.p0.p0.i64(ptr [[A]], ptr [[B]], i64 32, i1 false)
+; CHECK-NEXT:    br label %[[JOIN:.*]]
+; CHECK:       [[ELSE]]:
+; CHECK-NEXT:    store i32 5, ptr [[PA]], align 4
+; CHECK-NEXT:    br label %[[JOIN]]
+; CHECK:       [[JOIN]]:
+; CHECK-NEXT:    [[V:%.*]] = phi i32 [ 5, %[[ELSE]] ], [ [[V_MEMSRC]], %[[THEN]] ]
+; CHECK-NEXT:    ret i32 [[V]]
+;
+entry:
+  %pa = getelementptr i8, ptr %a, i64 12
+  br i1 %c, label %then, label %else
+then:
+  call void @llvm.memcpy.p0.p0.i64(ptr %a, ptr %b, i64 32, i1 false)
+  br label %join
+else:
+  store i32 5, ptr %pa
+  br label %join
+join:
   %v = load i32, ptr %pa
   ret i32 %v
 }
