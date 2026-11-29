@@ -74,11 +74,24 @@ LLVM_ABI int analyzeLoadFromClobberingLoad(Type *LoadTy, Value *LoadPtr,
 /// This function determines whether a value for the pointer LoadPtr can be
 /// extracted from the memory intrinsic at DepMI.
 ///
+/// By default, a memcpy/memmove is only accepted if the loaded value can be
+/// constant folded from its source. If \p AllowNonConstantSource is true, any
+/// non-volatile memcpy/memmove fully covering the load is accepted; the caller
+/// is then responsible for materializing the value by loading from the source
+/// before DepMI (see isMemTransferSourceLoad()).
+///
 /// On success, it returns the offset into DepMI that extraction would start.
 /// On failure, it returns -1.
-LLVM_ABI int analyzeLoadFromClobberingMemInst(Type *LoadTy, Value *LoadPtr,
-                                              MemIntrinsic *DepMI,
-                                              const DataLayout &DL);
+LLVM_ABI int
+analyzeLoadFromClobberingMemInst(Type *LoadTy, Value *LoadPtr,
+                                 MemIntrinsic *DepMI, const DataLayout &DL,
+                                 bool AllowNonConstantSource = false);
+
+/// Returns true if a value accepted by analyzeLoadFromClobberingMemInst() with
+/// AllowNonConstantSource=true must be materialized by loading from the
+/// source of the memcpy/memmove (i.e. it cannot be constant folded).
+LLVM_ABI bool isMemTransferSourceLoad(MemIntrinsic *DepMI, unsigned Offset,
+                                      Type *LoadTy, const DataLayout &DL);
 
 /// If analyzeLoadFromClobberingStore/Load returned an offset, this function
 /// can be used to actually perform the extraction of the bits from the store.

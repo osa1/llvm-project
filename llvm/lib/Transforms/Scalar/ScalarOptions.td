@@ -116,6 +116,8 @@ defm : BoolField<"guard-widening-widen-branch-guards", "true",
 // GVN.cpp
 defm : OptionalBoolField<"enable-gvn-memdep", "">;
 defm : BoolField<"enable-gvn-memoryssa", "false", "">;
+defm : BoolField<"enable-gvn-memtransfer-src-forward", "true",
+  "Forward loads from a memcpy/memmove destination by loading from its source">;
 defm : BoolField<"enable-load-in-loop-pre", "true", "">;
 defm : BoolField<"enable-load-pre", "true", "">;
 defm : BoolField<"enable-scalar-pre", "true", "">;

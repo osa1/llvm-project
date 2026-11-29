@@ -270,9 +270,34 @@ int VNCoercion::analyzeLoadFromClobberingLoad(Type *LoadTy, Value *LoadPtr,
   return analyzeLoadFromClobberingWrite(LoadTy, LoadPtr, DepPtr, DepSize, DL);
 }
 
+/// Returns true if a LoadTy load at Offset into the destination of MTI can be
+/// constant folded from the (constant global) source of MTI.
+static bool canConstantFoldFromMemTransferSource(MemTransferInst *MTI,
+                                                 unsigned Offset, Type *LoadTy,
+                                                 const DataLayout &DL) {
+  Constant *Src = dyn_cast<Constant>(MTI->getSource());
+  if (!Src)
+    return false;
+
+  GlobalVariable *GV = dyn_cast<GlobalVariable>(getUnderlyingObject(Src));
+  if (!GV || !GV->isConstant() || !GV->hasDefinitiveInitializer())
+    return false;
+
+  unsigned IndexSize = DL.getIndexTypeSizeInBits(Src->getType());
+  return ConstantFoldLoadFromConstPtr(Src, LoadTy, APInt(IndexSize, Offset),
+                                      DL);
+}
+
+bool VNCoercion::isMemTransferSourceLoad(MemIntrinsic *MI, unsigned Offset,
+                                         Type *LoadTy, const DataLayout &DL) {
+  auto *MTI = dyn_cast<MemTransferInst>(MI);
+  return MTI && !canConstantFoldFromMemTransferSource(MTI, Offset, LoadTy, DL);
+}
+
 int VNCoercion::analyzeLoadFromClobberingMemInst(Type *LoadTy, Value *LoadPtr,
                                                  MemIntrinsic *MI,
-                                                 const DataLayout &DL) {
+                                                 const DataLayout &DL,
+                                                 bool AllowNonConstantSource) {
   // If the mem operation is a non-constant size, we can't handle it.
   ConstantInt *SizeCst = dyn_cast<ConstantInt>(MI->getLength());
   if (!SizeCst)
@@ -291,18 +316,14 @@ int VNCoercion::analyzeLoadFromClobberingMemInst(Type *LoadTy, Value *LoadPtr,
                                           MemSizeInBits, DL);
   }
 
-  // If we have a memcpy/memmove, the only case we can handle is if this is a
-  // copy from constant memory.  In that case, we can read directly from the
-  // constant memory.
+  // If we have a memcpy/memmove, the load reads bytes copied from the source.
+  // If the source is constant memory, we can read directly from the constant.
+  // Otherwise, the caller may opt in to reading the source just before the
+  // transfer: the transfer reads those bytes there, so they are
+  // dereferenceable, and the value read is the value the transfer writes to the
+  // destination (also for an overlapping memmove, since the read happens before
+  // the copy).
   MemTransferInst *MTI = cast<MemTransferInst>(MI);
-
-  Constant *Src = dyn_cast<Constant>(MTI->getSource());
-  if (!Src)
-    return -1;
-
-  GlobalVariable *GV = dyn_cast<GlobalVariable>(getUnderlyingObject(Src));
-  if (!GV || !GV->isConstant() || !GV->hasDefinitiveInitializer())
-    return -1;
 
   // See if the access is within the bounds of the transfer.
   int Offset = analyzeLoadFromClobberingWrite(LoadTy, LoadPtr, MI->getDest(),
@@ -310,12 +331,29 @@ int VNCoercion::analyzeLoadFromClobberingMemInst(Type *LoadTy, Value *LoadPtr,
   if (Offset == -1)
     return Offset;
 
-  // Otherwise, see if we can constant fold a load from the constant with the
-  // offset applied as appropriate.
-  unsigned IndexSize = DL.getIndexTypeSizeInBits(Src->getType());
-  if (ConstantFoldLoadFromConstPtr(Src, LoadTy, APInt(IndexSize, Offset), DL))
+  if (canConstantFoldFromMemTransferSource(MTI, Offset, LoadTy, DL))
     return Offset;
-  return -1;
+
+  // Introducing a plain load of the source is not valid for a volatile
+  // transfer.
+  if (!AllowNonConstantSource || MTI->isVolatile())
+    return -1;
+
+  // A constant source we failed to fold from (e.g. because that would type-pun
+  // non-integral pointers) is left alone.
+  if (auto *GV =
+          dyn_cast<GlobalVariable>(getUnderlyingObject(MTI->getSource())))
+    if (GV->isConstant())
+      return -1;
+
+  // The new load executes whenever the transfer does, which may be on paths
+  // where the original load does not. If the module has non-integral pointers,
+  // that load may be a new dynamic occurrence of type punning between such
+  // pointers and integers, which the optimizer must not introduce.
+  if (!DL.getNonStandardAddressSpaces().empty())
+    return -1;
+
+  return Offset;
 }
 
 static Value *getStoreValueForLoadHelper(Value *SrcVal, unsigned Offset,

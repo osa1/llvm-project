@@ -60,14 +60,14 @@ define i32 @test_load_across_call_before_escape(ptr %src, i1 %c) {
 ; CHECK-LABEL: @test_load_across_call_before_escape(
 ; CHECK-NEXT:  entry:
 ; CHECK-NEXT:    [[AL:%.*]] = alloca i32, align 4
-; CHECK-NEXT:    call void @llvm.memcpy.p0.p0.i64(ptr [[AL]], ptr [[SRC:%.*]], i64 4, i1 false)
+; CHECK-NEXT:    [[A:%.*]] = load i32, ptr [[SRC:%.*]], align 1
+; CHECK-NEXT:    call void @llvm.memcpy.p0.p0.i64(ptr [[AL]], ptr [[SRC]], i64 4, i1 false)
 ; CHECK-NEXT:    br i1 [[C:%.*]], label [[P1:%.*]], label [[P2:%.*]]
 ; CHECK:       p1:
 ; CHECK-NEXT:    br label [[BB:%.*]]
 ; CHECK:       p2:
 ; CHECK-NEXT:    br label [[BB]]
 ; CHECK:       bb:
-; CHECK-NEXT:    [[A:%.*]] = load i32, ptr [[AL]], align 4
 ; CHECK-NEXT:    call void @opaque()
 ; CHECK-NEXT:    [[R:%.*]] = add i32 [[A]], [[A]]
 ; CHECK-NEXT:    call void @escape(ptr [[AL]])

@@ -51,6 +51,7 @@
 #include "llvm/IR/DebugLoc.h"
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/Function.h"
+#include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstrTypes.h"
 #include "llvm/IR/Instruction.h"
 #include "llvm/IR/Instructions.h"
@@ -101,6 +102,9 @@ STATISTIC(NumPRELoad, "Number of loads PRE'd");
 STATISTIC(NumPRELoopLoad, "Number of loop loads PRE'd");
 STATISTIC(NumPRELoadMoved2CEPred,
           "Number of loads moved to predecessor of a critical edge in PRE");
+STATISTIC(NumGVNMemTransferSrcLoad,
+          "Number of loads forwarded through a memcpy/memmove by loading its "
+          "source");
 
 STATISTIC(IsValueFullyAvailableInBlockNumSpeculationsMax,
           "Number of blocks speculated as available in "
@@ -398,6 +402,12 @@ private:
   analyzeLoadAvailability(LoadInst *Load, const ReachingMemVal &Dep,
                           Value *Address);
 
+  /// Materialize the value \p Load would read at \p Offset into the
+  /// destination of \p MTI, by loading it from the source of \p MTI right
+  /// before \p MTI.
+  LoadInst *materializeMemTransferSourceLoad(MemTransferInst *MTI,
+                                             unsigned Offset, LoadInst *Load);
+
   /// Given a select-dependency for the load (the load address is a select of
   /// \p TrueAddr and \p FalseAddr guarded by \p Sel), determine whether a
   /// value is available by finding dominating values for both addresses.  If
@@ -560,7 +570,8 @@ struct GVNPassImpl::AvailableValue {
 
   /// Emit code at the specified insertion point to adjust the value defined
   /// here to the specified type. This handles various coercion cases.
-  Value *MaterializeAdjustedValue(LoadInst *Load, Instruction *InsertPt) const;
+  Value *MaterializeAdjustedValue(LoadInst *Load, Instruction *InsertPt,
+                                  GVNPassImpl &GVN) const;
 };
 
 /// Represents an AvailableValue which can be rematerialized at the end of
@@ -590,8 +601,8 @@ struct GVNPassImpl::AvailableValueInBlock {
 
   /// Emit code at the end of this block to adjust the value defined here to
   /// the specified type. This handles various coercion cases.
-  Value *MaterializeAdjustedValue(LoadInst *Load) const {
-    return AV.MaterializeAdjustedValue(Load, BB->getTerminator());
+  Value *MaterializeAdjustedValue(LoadInst *Load, GVNPassImpl &GVN) const {
+    return AV.MaterializeAdjustedValue(Load, BB->getTerminator(), GVN);
   }
 };
 
@@ -1395,14 +1406,15 @@ static void replaceValuesPerBlockEntry(
 static Value *
 constructSSAForLoadSet(LoadInst *Load,
                        SmallVectorImpl<AvailableValueInBlock> &ValuesPerBlock,
-                       DominatorTree &DT) {
+                       GVNPassImpl &GVN) {
   // Check for the fully redundant, dominating load case.  In this case, we can
   // just use the dominating value directly.
   if (ValuesPerBlock.size() == 1 &&
-      DT.properlyDominates(ValuesPerBlock[0].BB, Load->getParent())) {
+      GVN.getDominatorTree().properlyDominates(ValuesPerBlock[0].BB,
+                                               Load->getParent())) {
     assert(!ValuesPerBlock[0].AV.isUndefValue() &&
            "Dead BB dominate this block");
-    return ValuesPerBlock[0].MaterializeAdjustedValue(Load);
+    return ValuesPerBlock[0].MaterializeAdjustedValue(Load, GVN);
   }
 
   // Otherwise, we have to construct SSA form.
@@ -1428,7 +1440,7 @@ constructSSAForLoadSet(LoadInst *Load,
          (AV.AV.isCoercedLoadValue() && AV.AV.getCoercedLoadValue() == Load)))
       continue;
 
-    SSAUpdate.AddAvailableValue(BB, AV.MaterializeAdjustedValue(Load));
+    SSAUpdate.AddAvailableValue(BB, AV.MaterializeAdjustedValue(Load, GVN));
   }
 
   // Perform PHI construction.
@@ -1436,7 +1448,8 @@ constructSSAForLoadSet(LoadInst *Load,
 }
 
 Value *AvailableValue::MaterializeAdjustedValue(LoadInst *Load,
-                                                Instruction *InsertPt) const {
+                                                Instruction *InsertPt,
+                                                GVNPassImpl &GVN) const {
   Value *Res;
   Type *LoadTy = Load->getType();
   const DataLayout &DL = Load->getDataLayout();
@@ -1480,8 +1493,12 @@ Value *AvailableValue::MaterializeAdjustedValue(LoadInst *Load,
                         << "\n\n\n");
     }
   } else if (isMemIntrinValue()) {
-    Res = getMemInstValueForLoad(getMemIntrinValue(), Offset, LoadTy,
-                                 InsertPt, DL);
+    MemIntrinsic *MI = getMemIntrinValue();
+    if (isMemTransferSourceLoad(MI, Offset, LoadTy, DL))
+      Res = GVN.materializeMemTransferSourceLoad(cast<MemTransferInst>(MI),
+                                                 Offset, Load);
+    else
+      Res = getMemInstValueForLoad(MI, Offset, LoadTy, InsertPt, DL);
     LLVM_DEBUG(dbgs() << "GVN COERCED NONLOCAL MEM INTRIN:\nOffset: " << Offset
                       << "  " << *getMemIntrinValue() << '\n'
                       << *Res << '\n'
@@ -1505,6 +1522,43 @@ Value *AvailableValue::MaterializeAdjustedValue(LoadInst *Load,
   }
   assert(Res && "failed to materialize?");
   return Res;
+}
+
+LoadInst *GVNPassImpl::materializeMemTransferSourceLoad(MemTransferInst *MTI,
+                                                        unsigned Offset,
+                                                        LoadInst *Load) {
+  const DataLayout &DL = Load->getDataLayout();
+  Type *LoadTy = Load->getType();
+
+  // The transfer reads [Src, Src + Len) and the load is fully contained in the
+  // transferred range, so Src + Offset stays within the accessed object.
+  IRBuilder<> Builder(MTI);
+  Value *Src = MTI->getSource();
+  Value *Ptr = Src;
+  if (Offset)
+    Ptr = Builder.CreateInBoundsPtrAdd(
+        Src, Builder.getIntN(DL.getIndexTypeSizeInBits(Src->getType()), Offset),
+        Src->getName() + ".memsrc.gep");
+  Align Alignment = commonAlignment(MTI->getSourceAlign().valueOrOne(), Offset);
+  LoadInst *NewLoad = Builder.CreateAlignedLoad(LoadTy, Ptr, Alignment,
+                                                Load->getName() + ".memsrc");
+  NewLoad->setAAMetadata(
+      MTI->getAAMetadata().adjustForAccess(Offset, LoadTy, DL));
+  NewLoad->setDebugLoc(MTI->getDebugLoc());
+
+  if (MSSAU) {
+    MemorySSA *MSSA = MSSAU->getMemorySSA();
+    auto *NewAccess = MSSAU->createMemoryAccessBefore(
+        NewLoad, nullptr, MSSA->getMemoryAccess(MTI));
+    MSSAU->insertUse(cast<MemoryUse>(NewAccess), /*RenameUses=*/true);
+  }
+  if (MD)
+    MD->invalidateCachedPointerInfo(Ptr);
+
+  ++NumGVNMemTransferSrcLoad;
+  LLVM_DEBUG(dbgs() << "GVN INSERTED MEMTRANSFER SOURCE LOAD " << *NewLoad
+                    << " for " << *Load << '\n');
+  return NewLoad;
 }
 
 static bool isLifetimeStart(const Instruction *Inst) {
@@ -1723,8 +1777,15 @@ GVNPassImpl::analyzeLoadAvailability(LoadInst *Load, const ReachingMemVal &Dep,
     // forward a value on from it.
     if (MemIntrinsic *DepMI = dyn_cast<MemIntrinsic>(DepInst)) {
       if (Address && !Load->isAtomic()) {
+        // Reading the memcpy/memmove source requires a new load right before
+        // the transfer. Don't do this if the transfer is in a loop that does
+        // not contain the load, as the new load would execute on every
+        // iteration instead of once.
+        Loop *DepL = LI ? LI->getLoopFor(DepMI->getParent()) : nullptr;
+        bool AllowSrcLoad = Opts->enable_gvn_memtransfer_src_forward &&
+                            (!DepL || DepL->contains(Load->getParent()));
         int Offset = analyzeLoadFromClobberingMemInst(Load->getType(), Address,
-                                                      DepMI, DL);
+                                                      DepMI, DL, AllowSrcLoad);
         if (Offset != -1)
           return AvailableValue::getMI(DepMI, Offset);
       }
@@ -1998,7 +2059,7 @@ void GVNPassImpl::eliminatePartiallyRedundantLoad(
   }
 
   // Perform PHI construction.
-  Value *V = constructSSAForLoadSet(Load, ValuesPerBlock, getDominatorTree());
+  Value *V = constructSSAForLoadSet(Load, ValuesPerBlock, *this);
   // constructSSAForLoadSet is responsible for combining metadata.
   ICF->removeUsersOf(Load);
   Load->replaceAllUsesWith(V);
@@ -2471,7 +2532,7 @@ bool GVNPassImpl::processNonLocalLoad(LoadInst *Load,
     LLVM_DEBUG(dbgs() << "GVN REMOVING NONLOCAL LOAD: " << *Load << '\n');
 
     // Perform PHI construction.
-    Value *V = constructSSAForLoadSet(Load, ValuesPerBlock, getDominatorTree());
+    Value *V = constructSSAForLoadSet(Load, ValuesPerBlock, *this);
     // constructSSAForLoadSet is responsible for combining metadata.
     ICF->removeUsersOf(Load);
     Load->replaceAllUsesWith(V);
@@ -3186,7 +3247,7 @@ bool GVNPassImpl::processLoad(LoadInst *L) {
   if (!AV)
     return false;
 
-  Value *AvailableValue = AV->MaterializeAdjustedValue(L, L);
+  Value *AvailableValue = AV->MaterializeAdjustedValue(L, L, *this);
 
   // MaterializeAdjustedValue is responsible for combining metadata.
   ICF->removeUsersOf(L);
