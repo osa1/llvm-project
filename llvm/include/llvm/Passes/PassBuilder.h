@@ -130,6 +130,8 @@ class PassBuilder {
   std::optional<PGOOptions> PGOOpt;
   PassInstrumentationCallbacks *PIC;
   IntrusiveRefCntPtr<vfs::FileSystem> FS;
+  /// See setTextPipelineLevel().
+  std::optional<OptimizationLevel> TextPipelineLevel;
 
 public:
   /// A struct to capture parsed pass pipeline names.
@@ -154,6 +156,16 @@ public:
       std::optional<PGOOptions> PGOOpt = std::nullopt,
       PassInstrumentationCallbacks *PIC = nullptr,
       IntrusiveRefCntPtr<vfs::FileSystem> FS = vfs::getRealFileSystem());
+
+  /// Make textual pipelines construct the passes whose parameters the default
+  /// pipelines derive from the optimization level, but which a textual
+  /// pipeline cannot spell, the way the default pipeline for \p Level does.
+  /// These are `inline`, `loop-unroll-full`, `loop-unroll-and-jam` and
+  /// `extra-simple-loop-unswitch-passes`. Without this, they get the defaults
+  /// of their constructors.
+  void setTextPipelineLevel(OptimizationLevel Level) {
+    TextPipelineLevel = Level;
+  }
 
   /// Cross register the analysis managers through their proxies.
   ///
@@ -790,6 +802,10 @@ public:
                                                        StringRef PassName);
 
 private:
+  // The parameters of the CGSCC inliner in the default pipelines.
+  InlineParams getInlinerParams(OptimizationLevel Level,
+                                ThinOrFullLTOPhase Phase);
+
   // O1 pass pipeline
   FunctionPassManager
   buildO1FunctionSimplificationPipeline(OptimizationLevel Level,
