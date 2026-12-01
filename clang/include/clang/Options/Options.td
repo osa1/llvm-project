@@ -4565,6 +4565,14 @@ def fpass_plugin_EQ : Joined<["-"], "fpass-plugin=">,
   MetaVarName<"<dsopath>">, Flags<[NoArgumentUnused]>,
   HelpText<"Load pass plugin from a dynamic shared object file (only with new pass manager).">,
   MarshallingInfoStringVector<CodeGenOpts<"PassPlugins">>;
+def fpass_pipeline_EQ : Joined<["-"], "fpass-pipeline=">,
+  Group<f_Group>, Visibility<[ClangOption, CC1Option]>,
+  MetaVarName<"<pipeline>">,
+  HelpText<"Run the textual pass pipeline <pipeline> (opt -passes= syntax) "
+           "instead of the default optimization pipeline. Passes whose "
+           "parameters the default pipeline derives from the optimization "
+           "level are built for the given -O level">,
+  MarshallingInfoString<CodeGenOpts<"PassPipeline">>;
 def fpass_plugin_arg_EQ : Joined<["-"], "fpass-plugin-arg=">,
   Group<f_Group>, Visibility<[ClangOption, CC1Option]>,
   MetaVarName<"<plugin>,<arg>">, Flags<[NoArgumentUnused]>,

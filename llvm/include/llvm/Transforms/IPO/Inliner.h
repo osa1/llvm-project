@@ -35,9 +35,14 @@ namespace llvm {
 /// passes be composed to achieve the same end result.
 class InlinerPass : public OptionalPassInfoMixin<InlinerPass> {
 public:
+  /// \p Params are used when the pass runs stand-alone, i.e. without an
+  /// InlineAdvisorAnalysis set up by ModuleInlinerWrapperPass. If not given,
+  /// getInlineParams() is used.
   InlinerPass(bool OnlyMandatory = false,
-              ThinOrFullLTOPhase LTOPhase = ThinOrFullLTOPhase::None)
-      : OnlyMandatory(OnlyMandatory), LTOPhase(LTOPhase) {}
+              ThinOrFullLTOPhase LTOPhase = ThinOrFullLTOPhase::None,
+              std::optional<InlineParams> Params = std::nullopt)
+      : OnlyMandatory(OnlyMandatory), LTOPhase(LTOPhase),
+        Params(std::move(Params)) {}
   InlinerPass(InlinerPass &&Arg) = default;
 
   LLVM_ABI PreservedAnalyses run(LazyCallGraph::SCC &C,
@@ -54,6 +59,7 @@ private:
   std::unique_ptr<InlineAdvisor> OwnedAdvisor;
   const bool OnlyMandatory;
   const ThinOrFullLTOPhase LTOPhase;
+  std::optional<InlineParams> Params;
 };
 
 /// Module pass, wrapping the inliner pass. This works in conjunction with the

@@ -571,6 +571,18 @@ static Expected<OptimizationLevel> parseOptLevelParam(StringRef S) {
       inconvertibleErrorCode());
 }
 
+// The textual `extra-simple-loop-unswitch-passes`. With a text pipeline level,
+// it gets the pass the default pipelines put in it. Without one, it stays
+// empty and so does nothing.
+static ExtraLoopPassManager<ShouldRunExtraSimpleLoopUnswitch>
+buildExtraSimpleLoopUnswitchPasses(std::optional<OptimizationLevel> Level) {
+  ExtraLoopPassManager<ShouldRunExtraSimpleLoopUnswitch> ExtraPasses;
+  if (Level)
+    ExtraPasses.addPass(
+        SimpleLoopUnswitchPass(/*NonTrivial=*/*Level == OptimizationLevel::O3));
+  return ExtraPasses;
+}
+
 PassBuilder::PassBuilder(LLVMContext &Context, TargetMachine *TM,
                          std::optional<PipelineTuningOptions> PTO,
                          std::optional<PGOOptions> PGOOpt,

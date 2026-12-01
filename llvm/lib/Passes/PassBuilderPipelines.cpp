@@ -838,9 +838,8 @@ void PassBuilder::addPGOInstrPassesForO0(ModulePassManager &MPM,
   MPM.addPass(InstrProfilingLoweringPass(Options, IsCS));
 }
 
-ModuleInlinerWrapperPass
-PassBuilder::buildInlinerPipeline(OptimizationLevel Level,
-                                  ThinOrFullLTOPhase Phase) {
+InlineParams PassBuilder::getInlinerParams(OptimizationLevel Level,
+                                           ThinOrFullLTOPhase Phase) {
   InlineParams IP;
   if (PTO.InlinerThreshold == -1)
     IP = ::getInlineParamsFromOptLevel(Context, Level);
@@ -858,7 +857,13 @@ PassBuilder::buildInlinerPipeline(OptimizationLevel Level,
 
   if (PGOOpt)
     IP.EnableDeferral = Opts.enable_npm_pgo_inline_deferral;
+  return IP;
+}
 
+ModuleInlinerWrapperPass
+PassBuilder::buildInlinerPipeline(OptimizationLevel Level,
+                                  ThinOrFullLTOPhase Phase) {
+  InlineParams IP = getInlinerParams(Level, Phase);
   ModuleInlinerWrapperPass MIWP(IP, Opts.mandatory_inlining_first,
                                 InlineContext{Phase, InlinePass::CGSCCInliner},
                                 Opts.enable_ml_inliner,

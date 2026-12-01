@@ -80,13 +80,14 @@ InlinerPass::getAdvisor(const ModuleAnalysisManagerCGSCCProxy::Result &MAM,
     // It should still be possible to run the inliner as a stand-alone SCC pass,
     // for test scenarios. In that case, we default to the
     // DefaultInlineAdvisor, which doesn't need to keep state between SCC pass
-    // runs. It also uses just the default InlineParams.
+    // runs. It uses the InlineParams given to the constructor, or the default
+    // ones.
     // In this case, we need to use the provided FAM, which is valid for the
     // duration of the inliner pass, and thus the lifetime of the owned advisor.
     // The one we would get from the MAM can be invalidated as a result of the
     // inliner's activity.
     OwnedAdvisor = std::make_unique<DefaultInlineAdvisor>(
-        M, FAM, getInlineParams(M.getContext()),
+        M, FAM, Params ? *Params : getInlineParams(M.getContext()),
         InlineContext{LTOPhase, InlinePass::CGSCCInliner});
 
     const IPOOptions &Opts = getIPOOptions(M);
