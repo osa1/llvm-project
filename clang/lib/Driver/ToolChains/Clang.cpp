@@ -8318,6 +8318,7 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
     A->claim();
   }
   Args.AddAllArgs(CmdArgs, options::OPT_fpass_plugin_arg_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fpass_pipeline_EQ);
 
   // Forward --vfsoverlay to -cc1.
   for (const Arg *A : Args.filtered(options::OPT_vfsoverlay)) {

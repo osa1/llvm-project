@@ -570,6 +570,10 @@ public:
   /// "<plugin>,<arg>" values of -fpass-plugin-arg=.
   std::vector<std::string> PassPluginArgs;
 
+  /// Textual pass pipeline from -fpass-pipeline= that replaces the default
+  /// optimization pipeline, if not empty.
+  std::string PassPipeline;
+
   /// List of pass builder callbacks.
   std::vector<std::function<void(llvm::PassBuilder &)>> PassBuilderCallbacks;
 

@@ -1129,7 +1129,18 @@ void EmitAssemblyHelper::RunOptimizationPipeline(
       });
     }
 
-    if (CodeGenOpts.FatLTO) {
+    if (!CodeGenOpts.PassPipeline.empty()) {
+      // -fpass-pipeline= replaces whichever default pipeline would run. Passes
+      // whose default-pipeline parameters depend on the optimization level
+      // are built for Level, so that the pipeline the default one prints for
+      // -print-pipeline-passes runs as the default one does.
+      PB.setTextPipelineLevel(Level);
+      if (Error Err = PB.parsePassPipeline(MPM, CodeGenOpts.PassPipeline)) {
+        Diags.Report(diag::err_fe_invalid_pass_pipeline)
+            << toString(std::move(Err));
+        return;
+      }
+    } else if (CodeGenOpts.FatLTO) {
       MPM.addPass(PB.buildFatLTODefaultPipeline(
           Level, PrepareForThinLTO,
           PrepareForThinLTO || shouldEmitRegularLTOSummary(),
