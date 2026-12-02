@@ -1787,7 +1787,7 @@ public:
       for (unsigned J = 0; J < C; ++J) {
         unsigned BlockSize = VF;
         // If Result is zero, we don't need to accumulate in the K==0 iteration.
-        bool isSumZero = isa<ConstantAggregateZero>(Result.getColumn(J));
+        bool isSumZero = match(Result.getColumn(J), m_Zero());
 
         for (unsigned I = 0; I < R; I += BlockSize) {
           // Lower block size to make sure we stay within bounds.
@@ -1814,7 +1814,7 @@ public:
       // the adds can be vectorized without reassociation.
       for (unsigned I = 0; I < R; ++I) {
         unsigned BlockSize = VF;
-        bool isSumZero = isa<ConstantAggregateZero>(Result.getRow(I));
+        bool isSumZero = match(Result.getRow(I), m_Zero());
         for (unsigned J = 0; J < C; J += BlockSize) {
           // Lower the vectorization factor to cover the remainder.
           BlockSize = capBlockSize(BlockSize, C - J, Result.getElementType());
@@ -1981,7 +1981,7 @@ public:
     MatrixTy Res(isColumnMajor());
     auto *ColumType = FixedVectorType::get(EltType, R);
     for (unsigned I = 0; I < C; ++I)
-      Res.addVector(ConstantAggregateZero::get(ColumType));
+      Res.addVector(Constant::getNullValue(ColumType));
     return Res;
   }
 
