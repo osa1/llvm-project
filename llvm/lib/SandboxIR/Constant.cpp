@@ -195,10 +195,9 @@ Constant *ConstantVector::getSplatValue(bool AllowPoison) const {
   return LLVMSplatValue ? Ctx.getOrCreateConstant(LLVMSplatValue) : nullptr;
 }
 
-ConstantAggregateZero *ConstantAggregateZero::get(Type *Ty) {
+Constant *ConstantAggregateZero::get(Type *Ty) {
   auto *LLVMC = llvm::ConstantAggregateZero::get(Ty->LLVMTy);
-  return cast<ConstantAggregateZero>(
-      Ty->getContext().getOrCreateConstant(LLVMC));
+  return Ty->getContext().getOrCreateConstant(LLVMC);
 }
 
 Constant *ConstantAggregateZero::getSequentialElement() const {

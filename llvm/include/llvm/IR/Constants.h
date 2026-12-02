@@ -509,7 +509,9 @@ public:
 };
 
 //===----------------------------------------------------------------------===//
-/// All zero aggregate value
+/// All zero aggregate value. This is the zero value of struct and array types,
+/// and of vector types other than vectors of floating-point or pointer type,
+/// whose zero value is a ConstantFP or ConstantPointerNull splat.
 ///
 class ConstantAggregateZero final : public ConstantData {
   friend class Constant;
@@ -524,7 +526,11 @@ class ConstantAggregateZero final : public ConstantData {
 public:
   ConstantAggregateZero(const ConstantAggregateZero &) = delete;
 
-  LLVM_ABI static ConstantAggregateZero *get(Type *Ty);
+  /// Return the zero value of \p Ty, which must be a struct, array or vector
+  /// type. Like Constant::getNullValue(), this returns the one representation
+  /// of that value, which is not a ConstantAggregateZero for vectors of
+  /// floating-point or pointer type.
+  LLVM_ABI static Constant *get(Type *Ty);
 
   /// If this CAZ has array or vector type, return a zero with the right element
   /// type.

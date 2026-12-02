@@ -1781,7 +1781,7 @@ static Value *simplifyX86insertps(const IntrinsicInst &II,
   uint8_t DestLane = (Imm >> 4) & 0x3;
   uint8_t SourceLane = (Imm >> 6) & 0x3;
 
-  ConstantAggregateZero *ZeroVector = ConstantAggregateZero::get(VecTy);
+  Constant *ZeroVector = Constant::getNullValue(VecTy);
 
   // If all zero mask bits are set, this was just a weird way to
   // generate a zero vector.

@@ -62,6 +62,87 @@ TEST(ConstantsTest, UseCounts) {
   EXPECT_FALSE(Zero->hasNUsesOrMore(2));
 }
 
+TEST(ConstantsTest, VectorZeroIsUnique) {
+  // Every way of creating the zero value of a vector type must give the same
+  // constant as Constant::getNullValue(). Two representations of one value
+  // would compare unequal by pointer, and a bitcode round trip, which writes
+  // both as CST_CODE_NULL, would merge them.
+  LLVMContext Ctx;
+  Type *EltTys[] = {Type::getInt1Ty(Ctx),      Type::getInt8Ty(Ctx),
+                    Type::getInt32Ty(Ctx),     Type::getInt128Ty(Ctx),
+                    Type::getByte8Ty(Ctx),     Type::getByte32Ty(Ctx),
+                    Type::getHalfTy(Ctx),      Type::getBFloatTy(Ctx),
+                    Type::getFloatTy(Ctx),     Type::getDoubleTy(Ctx),
+                    Type::getX86_FP80Ty(Ctx),  Type::getFP128Ty(Ctx),
+                    Type::getPPC_FP128Ty(Ctx), PointerType::getUnqual(Ctx)};
+  for (Type *EltTy : EltTys) {
+    Constant *EltZero = Constant::getNullValue(EltTy);
+    for (ElementCount EC :
+         {ElementCount::getFixed(4), ElementCount::getScalable(4)}) {
+      auto *VTy = VectorType::get(EltTy, EC);
+      std::string TyName;
+      raw_string_ostream(TyName) << *VTy;
+      SCOPED_TRACE(TyName);
+      Constant *Null = Constant::getNullValue(VTy);
+      EXPECT_TRUE(Null->isNullValue());
+      EXPECT_EQ(ConstantAggregateZero::get(VTy), Null);
+      EXPECT_EQ(ConstantVector::getSplat(EC, EltZero), Null);
+      if (!EC.isScalable()) {
+        SmallVector<Constant *, 4> Elts(4, EltZero);
+        EXPECT_EQ(ConstantVector::get(Elts), Null);
+      }
+      if (EltTy->isIntegerTy())
+        EXPECT_EQ(ConstantInt::get(VTy, 0), Null);
+      if (EltTy->isByteTy())
+        EXPECT_EQ(ConstantByte::get(VTy, 0), Null);
+      if (EltTy->isFloatingPointTy())
+        EXPECT_EQ(ConstantFP::get(VTy, 0.0), Null);
+      if (EltTy->isPointerTy())
+        EXPECT_EQ(ConstantPointerNull::get(VTy), Null);
+    }
+  }
+
+  Type *FloatTy = Type::getFloatTy(Ctx);
+  Constant *FloatNull =
+      Constant::getNullValue(FixedVectorType::get(FloatTy, 2));
+  EXPECT_EQ(ConstantDataVector::get(Ctx, ArrayRef<float>({0.0f, 0.0f})),
+            FloatNull);
+  EXPECT_EQ(ConstantDataVector::getFP(FloatTy, ArrayRef<uint32_t>({0, 0})),
+            FloatNull);
+  EXPECT_EQ(ConstantDataVector::getSplat(2, ConstantFP::get(FloatTy, 0.0)),
+            FloatNull);
+
+  // The zero value of arrays and structs is a ConstantAggregateZero.
+  auto *ArrTy = ArrayType::get(FloatTy, 2);
+  EXPECT_TRUE(isa<ConstantAggregateZero>(ConstantAggregateZero::get(ArrTy)));
+  EXPECT_EQ(ConstantDataArray::get(Ctx, ArrayRef<float>({0.0f, 0.0f})),
+            Constant::getNullValue(ArrTy));
+}
+
+TEST(ConstantsTest, VectorZeroIsUniqueInAssembly) {
+  // The assembly parser gives the same constant for every spelling of a zero
+  // vector.
+  LLVMContext Ctx;
+  SMDiagnostic Err;
+  std::unique_ptr<Module> M = parseAssemblyString(R"(
+    @f0 = global <2 x float> zeroinitializer
+    @f1 = global <2 x float> <float 0.0, float 0.0>
+    @f2 = global <2 x float> splat (float 0.0)
+    @b0 = global <2 x b8> zeroinitializer
+    @b1 = global <2 x b8> <b8 0, b8 0>
+    @b2 = global <2 x b8> splat (b8 0)
+  )",
+                                                  Err, Ctx);
+  ASSERT_TRUE(M);
+  for (StringRef Prefix : {"f", "b"}) {
+    Constant *Zero = M->getNamedGlobal((Prefix + "0").str())->getInitializer();
+    EXPECT_EQ(Zero, Constant::getNullValue(Zero->getType()));
+    for (StringRef N : {"1", "2"})
+      EXPECT_EQ(M->getNamedGlobal((Prefix + N).str())->getInitializer(), Zero)
+          << Prefix.str() << N.str();
+  }
+}
+
 TEST(ConstantsTest, Integer_i1) {
   LLVMContext Context;
   IntegerType *Int1 = IntegerType::get(Context, 1);

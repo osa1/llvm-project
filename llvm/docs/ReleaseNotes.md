@@ -182,6 +182,11 @@ Makes programs 10x faster by doing Special New Thing.
 * The verifier now rejects a `"wchar_size"` module flag whose value is not
   positive.
 
+* `ConstantAggregateZero::get()` now returns `Constant *`. For vectors of
+  floating-point or pointer type it returns the `ConstantFP` or
+  `ConstantPointerNull` splat that `Constant::getNullValue()` returns, so that
+  every zero vector has a single representation.
+
 ### Changes to LLVM infrastructure
 
 * `cl::ParseCommandLineOptions` no longer recognizes library options declared in TableGen, which include most CodeGen, MC, and target options.

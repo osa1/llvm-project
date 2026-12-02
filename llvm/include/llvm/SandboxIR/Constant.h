@@ -454,7 +454,10 @@ class ConstantAggregateZero final : public Constant {
   friend class Context; // For constructor.
 
 public:
-  LLVM_ABI static ConstantAggregateZero *get(Type *Ty);
+  /// Return the zero value of \p Ty. Like llvm::ConstantAggregateZero::get(),
+  /// this is not a ConstantAggregateZero for vectors of floating-point or
+  /// pointer type.
+  LLVM_ABI static Constant *get(Type *Ty);
   /// If this CAZ has array or vector type, return a zero with the right element
   /// type.
   LLVM_ABI Constant *getSequentialElement() const;

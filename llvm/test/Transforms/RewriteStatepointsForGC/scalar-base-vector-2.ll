@@ -8,7 +8,7 @@
 define void @widget(i1 %c) gc "statepoint-example" {
 ; CHECK-LABEL: @widget(
 ; CHECK-NEXT:  bb6:
-; CHECK-NEXT:    [[BASE_EE:%.*]] = extractelement <2 x ptr addrspace(1)> zeroinitializer, i32 1, !is_base_value !0
+; CHECK-NEXT:    [[BASE_EE:%.*]] = extractelement <2 x ptr addrspace(1)> splat (ptr addrspace(1) null), i32 1, !is_base_value !0
 ; CHECK-NEXT:    [[TMP:%.*]] = extractelement <2 x ptr addrspace(1)> undef, i32 1
 ; CHECK-NEXT:    br i1 [[C:%.*]], label [[BB7:%.*]], label [[BB9:%.*]]
 ; CHECK:       bb7:

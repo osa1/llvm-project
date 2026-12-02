@@ -255,7 +255,7 @@ define <2 x ptr addrspace(1)> @test13(i1 %c, <2 x ptr addrspace(1)> %ptr) gc "st
 entry:
   %val = select i1 %c, <2 x ptr addrspace(1)> %ptr,
                        <2 x ptr addrspace(1)> <ptr addrspace(1) inttoptr (i64 30 to ptr addrspace(1)), ptr addrspace(1) inttoptr (i64 60 to ptr addrspace(1))>
-  ; CHECK: %val.base = select i1 %c, <2 x ptr addrspace(1)> %ptr, <2 x ptr addrspace(1)> zeroinitializer, !is_base_value !0
+  ; CHECK: %val.base = select i1 %c, <2 x ptr addrspace(1)> %ptr, <2 x ptr addrspace(1)> splat (ptr addrspace(1) null), !is_base_value !0
   ; CHECK: gc.statepoint
   call void @foo() [ "deopt"() ]
   ; CHECK-DAG: call {{.*}}gc.relocate{{.*}}(%val.base, %val.base)

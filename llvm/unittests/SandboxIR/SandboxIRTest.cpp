@@ -594,9 +594,9 @@ define void @foo(ptr %ptr, {i32, i8} %v1, <2 x i8> %v2) {
       sandboxir::ConstantAggregateZero::get(sandboxir::VectorType::get(
           sandboxir::Type::getInt8Ty(Ctx), ElementCount::getFixed(2)));
   EXPECT_EQ(SameVectorCAZ, VectorCAZ); // Should be uniqued.
-  auto *NewVectorCAZ =
+  auto *NewVectorCAZ = cast<sandboxir::ConstantAggregateZero>(
       sandboxir::ConstantAggregateZero::get(sandboxir::VectorType::get(
-          sandboxir::Type::getInt8Ty(Ctx), ElementCount::getFixed(4)));
+          sandboxir::Type::getInt8Ty(Ctx), ElementCount::getFixed(4))));
   EXPECT_NE(NewVectorCAZ, VectorCAZ);
   // Check getSequentialElement().
   auto *SeqElm = VectorCAZ->getSequentialElement();

@@ -404,16 +404,11 @@ Constant *Constant::getNullValue(Type *Ty) {
   case Type::PointerTyID:
     return ConstantPointerNull::get(cast<PointerType>(Ty));
   case Type::FixedVectorTyID:
-  case Type::ScalableVectorTyID: {
-    Type *EltTy = cast<VectorType>(Ty)->getElementType();
-    if (EltTy->isFloatingPointTy())
-      return ConstantFP::get(Ty, APFloat::getZero(EltTy->getFltSemantics()));
-    if (EltTy->isPointerTy())
-      return ConstantPointerNull::get(Ty);
-    return ConstantAggregateZero::get(Ty);
-  }
+  case Type::ScalableVectorTyID:
   case Type::StructTyID:
   case Type::ArrayTyID:
+    // This is a ConstantFP or ConstantPointerNull splat for vectors of those
+    // types.
     return ConstantAggregateZero::get(Ty);
   case Type::TokenTyID:
     return ConstantTokenNone::get(Ty->getContext());
@@ -1592,8 +1587,8 @@ Constant *ConstantVector::getImpl(ArrayRef<Constant*> V) {
   assert(!V.empty() && "Vectors can't be empty");
   auto *T = FixedVectorType::get(V.front()->getType(), V.size());
 
-  // If this is an all-undef or all-zero vector, return a
-  // ConstantAggregateZero or UndefValue.
+  // If this is an all-zero, all-poison or all-undef vector, return the zero
+  // value (see ConstantAggregateZero::get), PoisonValue or UndefValue.
   Constant *C = V[0];
   bool isZero = C->isNullValue();
   bool isUndef = isa<UndefValue>(C);
@@ -1649,8 +1644,12 @@ Constant *ConstantVector::getSplat(ElementCount EC, Constant *V) {
     return ConstantPointerNull::get(VTy);
   }
 
-  if (auto *CB = dyn_cast<ConstantByte>(V))
+  if (auto *CB = dyn_cast<ConstantByte>(V)) {
+    // Like for integers, the zero vector is a ConstantAggregateZero.
+    if (CB->isZero())
+      return ConstantAggregateZero::get(VectorType::get(V->getType(), EC));
     return ConstantByte::get(V->getContext(), EC, CB->getValue());
+  }
 
   if (auto *CFP = dyn_cast<ConstantFP>(V))
     return ConstantFP::get(V->getContext(), EC, CFP->getValue());
@@ -1847,9 +1846,21 @@ bool ConstantFP::isValueValidForType(Type *Ty, const APFloat& Val) {
 //===----------------------------------------------------------------------===//
 //                      Factory Function Implementation
 
-ConstantAggregateZero *ConstantAggregateZero::get(Type *Ty) {
+Constant *ConstantAggregateZero::get(Type *Ty) {
   assert((Ty->isStructTy() || Ty->isArrayTy() || Ty->isVectorTy()) &&
          "Cannot create an aggregate zero of non-aggregate type!");
+
+  // The zero value of a vector of floating-point or pointer type is a splat
+  // of the scalar zero. Every zero value must have a single representation:
+  // two representations of one value would compare unequal by pointer, and
+  // a bitcode round trip would merge them.
+  if (auto *VTy = dyn_cast<VectorType>(Ty)) {
+    Type *EltTy = VTy->getElementType();
+    if (EltTy->isFloatingPointTy())
+      return ConstantFP::get(Ty, APFloat::getZero(EltTy->getFltSemantics()));
+    if (EltTy->isPointerTy())
+      return ConstantPointerNull::get(Ty);
+  }
 
   std::unique_ptr<ConstantAggregateZero> &Entry =
       Ty->getContext().pImpl->CAZConstants[Ty];
@@ -3216,8 +3227,8 @@ Constant *ConstantDataSequential::getImpl(StringRef Elements, Type *Ty) {
   else
     assert(isElementTypeCompatible(cast<VectorType>(Ty)->getElementType()));
 #endif
-  // If the elements are all zero or there are no elements, return a CAZ, which
-  // is more dense and canonical.
+  // If the elements are all zero or there are no elements, return the zero
+  // value (see ConstantAggregateZero::get), which is more dense and canonical.
   if (isAllZeros(Elements))
     return ConstantAggregateZero::get(Ty);
 
