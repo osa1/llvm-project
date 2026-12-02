@@ -220,6 +220,12 @@ static cl::opt<unsigned> MaxLookupTablesPerConstTableSwitch(
     cl::desc("Limit number of lookup tables introduced per const table lookup "
              "switch"));
 
+// Compile-time experiment: the fold is compiled but never runs unless this is
+// set. The value is only known at runtime, so the compiler can't drop the fold.
+static cl::opt<bool> EnableSwitchOnConstTableLoad(
+    "enable-switch-on-const-table-load", cl::Hidden, cl::init(false),
+    cl::desc("Fold switches on constant table loads into the table"));
+
 extern cl::opt<bool> ProfcheckDisableMetadataFixes;
 
 } // end namespace llvm
@@ -7700,6 +7706,8 @@ static bool foldSwitchOnConstTableLoad(SwitchInst *SI, IRBuilder<> &Builder,
                                        DomTreeUpdater *DTU,
                                        const DataLayout &DL,
                                        const TargetTransformInfo &TTI) {
+  if (!EnableSwitchOnConstTableLoad)
+    return false;
   auto *LI = dyn_cast<LoadInst>(SI->getCondition());
   if (!LI)
     return false;
