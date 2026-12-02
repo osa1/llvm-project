@@ -110,6 +110,12 @@ public:
   /// Print out symbol table on stderr
   LLVM_ABI void dump() const;
 
+  /// Restart the numbering of the suffixes that make new names unique. The
+  /// suffixes of names created afterwards only depend on the names currently
+  /// in the table, as in a table that was just read from bitcode or textual
+  /// IR, not on how many names were made unique before.
+  void resetUniqueNameCounter() { LastUnique = 0; }
+
   /// @}
   /// @name Iteration
   /// @{

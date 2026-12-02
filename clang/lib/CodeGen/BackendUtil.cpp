@@ -38,6 +38,7 @@
 #include "llvm/IR/Module.h"
 #include "llvm/IR/ModuleSummaryIndex.h"
 #include "llvm/IR/PassManager.h"
+#include "llvm/IR/ValueSymbolTable.h"
 #include "llvm/IR/Verifier.h"
 #include "llvm/IRPrinter/IRPrintingPasses.h"
 #include "llvm/LTO/LTOBackend.h"
@@ -1296,6 +1297,18 @@ void EmitAssemblyHelper::TimeCodegenPasses(
     timer.yieldTo(CI.getFrontendTimer());
 }
 
+/// Restart the numbering of unique-name suffixes in the symbol tables of \p M
+/// and its functions, as reading \p M from bitcode would. Otherwise the names
+/// that passes create (e.g. "switch.table.f.3") would depend on how many names
+/// were made unique before, and differ from what -save-temps, -fembed-bitcode,
+/// or running opt and llc on -emit-llvm output produce.
+static void resetUniqueNameCounters(llvm::Module &M) {
+  M.getValueSymbolTable().resetUniqueNameCounter();
+  for (llvm::Function &F : M)
+    if (llvm::ValueSymbolTable *VST = F.getValueSymbolTable())
+      VST->resetUniqueNameCounter();
+}
+
 void EmitAssemblyHelper::emitAssembly(BackendAction Action,
                                       std::unique_ptr<raw_pwrite_stream> OS,
                                       BackendConsumer *BC) {
@@ -1314,7 +1327,11 @@ void EmitAssemblyHelper::emitAssembly(BackendAction Action,
   cl::PrintOptionValues();
 
   std::unique_ptr<llvm::ToolOutputFile> ThinLinkOS, DwoOS;
+  // Number new names before each pipeline as if the module had just been read
+  // from bitcode, which is what happens when the compilation is split there.
+  resetUniqueNameCounters(*TheModule);
   RunOptimizationPipeline(Action, OS, ThinLinkOS, BC);
+  resetUniqueNameCounters(*TheModule);
   RunCodegenPipeline(Action, OS, DwoOS);
 
   if (ThinLinkOS)

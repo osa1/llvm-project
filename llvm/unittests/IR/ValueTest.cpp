@@ -9,11 +9,14 @@
 #include "llvm/IR/Value.h"
 #include "llvm-c/Core.h"
 #include "llvm/AsmParser/Parser.h"
+#include "llvm/IR/Constants.h"
 #include "llvm/IR/Function.h"
+#include "llvm/IR/GlobalVariable.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
 #include "llvm/IR/ModuleSlotTracker.h"
+#include "llvm/IR/ValueSymbolTable.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/SourceMgr.h"
@@ -37,6 +40,30 @@ TEST(ValueTest, setNameShrink) {
   FName = FName.drop_back();
   F->setName(FName);
   EXPECT_EQ(F->getName(), "f");
+}
+
+TEST(ValueTest, resetUniqueNameCounter) {
+  LLVMContext C;
+  Module M("M", C);
+  Type *Int32Ty = Type::getInt32Ty(C);
+  auto AddGlobal = [&](const Twine &Name) {
+    return new GlobalVariable(M, Int32Ty, /*isConstant=*/false,
+                              GlobalValue::InternalLinkage,
+                              ConstantInt::get(Int32Ty, 0), Name);
+  };
+
+  EXPECT_EQ(AddGlobal("a")->getName(), "a");
+  EXPECT_EQ(AddGlobal("a")->getName(), "a.1");
+  EXPECT_EQ(AddGlobal("a")->getName(), "a.2");
+  EXPECT_EQ(AddGlobal("b")->getName(), "b");
+  // The numbering continues from the last suffix, even for another name.
+  EXPECT_EQ(AddGlobal("b")->getName(), "b.3");
+
+  // After a reset, the suffixes only depend on the names in the table, as in a
+  // module that was just parsed: b.1 is free, a.2 is taken.
+  M.getValueSymbolTable().resetUniqueNameCounter();
+  EXPECT_EQ(AddGlobal("b")->getName(), "b.1");
+  EXPECT_EQ(AddGlobal("a")->getName(), "a.3");
 }
 
 TEST(ValueTest, UsedInBasicBlock) {
