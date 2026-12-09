@@ -139,6 +139,12 @@ DropUnnecessaryAssumesPass::run(Function &F, FunctionAnalysisManager &FAM) {
         match(Cond, m_Intrinsic<Intrinsic::public_type_test>()))
       continue;
 
+    if (auto *PN = dyn_cast<PHINode>(Cond))
+      if (any_of(PN->incoming_values(), [](Value *V) {
+            return match(V, m_ZeroInt()) || isa<UndefValue>(V);
+          }))
+        continue;
+
     SmallVector<Value *> Affected;
     findValuesAffectedByCondition(Cond, /*IsAssume=*/true,
                                   [&](Value *A) { Affected.push_back(A); });

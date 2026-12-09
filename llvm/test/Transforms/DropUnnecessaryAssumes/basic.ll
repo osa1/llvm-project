@@ -328,3 +328,111 @@ define ptr @other_func() {
 ;
   ret ptr @g2
 }
+
+; Reaching the assume from %if is UB. Keep the assume even though the phi has
+; no other users.
+define void @phi_false_incoming(i1 %c) {
+; CHECK-LABEL: define void @phi_false_incoming(
+; CHECK-SAME: i1 [[C:%.*]]) {
+; CHECK-NEXT:  [[ENTRY:.*]]:
+; CHECK-NEXT:    br i1 [[C]], label %[[IF:.*]], label %[[JOIN:.*]]
+; CHECK:       [[IF]]:
+; CHECK-NEXT:    br label %[[JOIN]]
+; CHECK:       [[JOIN]]:
+; CHECK-NEXT:    [[PHI:%.*]] = phi i1 [ true, %[[ENTRY]] ], [ false, %[[IF]] ]
+; CHECK-NEXT:    call void @use(i32 0)
+; CHECK-NEXT:    call void @llvm.assume(i1 [[PHI]])
+; CHECK-NEXT:    ret void
+;
+entry:
+  br i1 %c, label %if, label %join
+
+if:
+  br label %join
+
+join:
+  %phi = phi i1 [ true, %entry ], [ false, %if ]
+  call void @use(i32 0)
+  call void @llvm.assume(i1 %phi)
+  ret void
+}
+
+define void @phi_poison_incoming(i1 %c) {
+; CHECK-LABEL: define void @phi_poison_incoming(
+; CHECK-SAME: i1 [[C:%.*]]) {
+; CHECK-NEXT:  [[ENTRY:.*]]:
+; CHECK-NEXT:    br i1 [[C]], label %[[IF:.*]], label %[[JOIN:.*]]
+; CHECK:       [[IF]]:
+; CHECK-NEXT:    br label %[[JOIN]]
+; CHECK:       [[JOIN]]:
+; CHECK-NEXT:    [[PHI:%.*]] = phi i1 [ true, %[[ENTRY]] ], [ poison, %[[IF]] ]
+; CHECK-NEXT:    call void @use(i32 0)
+; CHECK-NEXT:    call void @llvm.assume(i1 [[PHI]])
+; CHECK-NEXT:    ret void
+;
+entry:
+  br i1 %c, label %if, label %join
+
+if:
+  br label %join
+
+join:
+  %phi = phi i1 [ true, %entry ], [ poison, %if ]
+  call void @use(i32 0)
+  call void @llvm.assume(i1 %phi)
+  ret void
+}
+
+; Taking the backedge is UB once @get returns, so the loop body runs at most
+; once.
+define void @phi_false_on_backedge() {
+; CHECK-LABEL: define void @phi_false_on_backedge() {
+; CHECK-NEXT:  [[ENTRY:.*]]:
+; CHECK-NEXT:    br label %[[LOOP:.*]]
+; CHECK:       [[LOOP]]:
+; CHECK-NEXT:    [[PHI:%.*]] = phi i1 [ true, %[[ENTRY]] ], [ false, %[[LOOP]] ]
+; CHECK-NEXT:    [[X:%.*]] = call i32 @get()
+; CHECK-NEXT:    call void @llvm.assume(i1 [[PHI]])
+; CHECK-NEXT:    [[CMP:%.*]] = icmp eq i32 [[X]], 0
+; CHECK-NEXT:    br i1 [[CMP]], label %[[LOOP]], label %[[EXIT:.*]]
+; CHECK:       [[EXIT]]:
+; CHECK-NEXT:    ret void
+;
+entry:
+  br label %loop
+
+loop:
+  %phi = phi i1 [ true, %entry ], [ false, %loop ]
+  %x = call i32 @get()
+  call void @llvm.assume(i1 %phi)
+  %cmp = icmp eq i32 %x, 0
+  br i1 %cmp, label %loop, label %exit
+
+exit:
+  ret void
+}
+
+; No incoming value is false, so the assume carries no information.
+define void @phi_no_false_incoming(i1 %c, i1 %d) {
+; CHECK-LABEL: define void @phi_no_false_incoming(
+; CHECK-SAME: i1 [[C:%.*]], i1 [[D:%.*]]) {
+; CHECK-NEXT:  [[ENTRY:.*:]]
+; CHECK-NEXT:    br i1 [[C]], label %[[IF:.*]], label %[[JOIN:.*]]
+; CHECK:       [[IF]]:
+; CHECK-NEXT:    br label %[[JOIN]]
+; CHECK:       [[JOIN]]:
+; CHECK-NEXT:    call void @use(i32 0)
+; CHECK-NEXT:    ret void
+;
+entry:
+  br i1 %c, label %if, label %join
+
+if:
+  br label %join
+
+join:
+  %phi = phi i1 [ true, %entry ], [ %d, %if ]
+  call void @use(i32 0)
+  call void @llvm.assume(i1 %phi)
+  ret void
+}
