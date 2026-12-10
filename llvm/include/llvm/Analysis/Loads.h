@@ -275,6 +275,21 @@ public:
   /// the value being loaded cannot be reinterpreted as the load type)
   LLVM_ABI Constant *getElementAt(uint64_t Idx) const;
 
+  /// Like `getElementAt`, but only returns the element when the load reads
+  /// exactly one constant of the load type from the initializer, without
+  /// reinterpreting the initializer's bytes.
+  ///
+  /// `getElementAt` may reinterpret bytes, and reads padding and `undef`
+  /// bytes as zero while doing so. That is fine for folding the load, but not
+  /// when the result must cover every value the load can produce. The result
+  /// of this function is exactly what the load reads, e.g. it is `undef` when
+  /// the element is `undef`.
+  ///
+  /// Returns poison when the element is not entirely within the global, as
+  /// reading it is UB. Returns null when the load does not read exactly one
+  /// constant of the load type.
+  LLVM_ABI Constant *getExactElementAt(uint64_t Idx) const;
+
   /// Number of elements that can be read from the global.
   uint64_t getElementCount() const { return ElementCount; }
 

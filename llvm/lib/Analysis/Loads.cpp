@@ -1135,6 +1135,47 @@ Constant *ConstGlobalLoad::getElementAt(uint64_t Idx) const {
                                    GV->getDataLayout());
 }
 
+Constant *ConstGlobalLoad::getExactElementAt(uint64_t Idx) const {
+  assert(Idx < ElementCount);
+  APInt Offset = Expr.Offset + (Expr.Scale * Idx);
+  GlobalVariable *GV = cast<GlobalVariable>(Expr.BasePtr);
+  const DataLayout &DL = GV->getDataLayout();
+  Constant *C = GV->getInitializer();
+
+  // `getGEPIndicesForOffset` treats the offset as signed.
+  if (Offset.isNegative())
+    return nullptr;
+
+  uint64_t GlobalSize = DL.getTypeAllocSize(C->getType()).getFixedValue();
+  uint64_t EltSize = DL.getTypeStoreSize(EltTy).getFixedValue();
+  if (EltSize > GlobalSize || Offset.ugt(GlobalSize - EltSize))
+    return PoisonValue::get(EltTy);
+
+  Type *Ty = C->getType();
+  SmallVector<APInt> Indices = DL.getGEPIndicesForOffset(Ty, Offset);
+  // A non-zero residual offset means the element starts in the middle of a
+  // scalar or in padding.
+  if (!Offset.isZero() || !Indices[0].isZero())
+    return nullptr;
+  for (const APInt &Index : drop_begin(Indices)) {
+    if (Index.isNegative() || Index.getActiveBits() >= 32)
+      return nullptr;
+    C = C->getAggregateElement(Index.getZExtValue());
+    if (!C)
+      return nullptr;
+  }
+
+  // The offset can point to the start of an aggregate, in which case the load
+  // reads the aggregate's first element, at the same offset.
+  while (C->getType() != EltTy && isa<ArrayType, StructType>(C->getType())) {
+    C = C->getAggregateElement(0u);
+    if (!C)
+      return nullptr;
+  }
+
+  return C->getType() == EltTy ? C : nullptr;
+}
+
 Value *ConstGlobalLoad::buildCanonicalIndex(IRBuilderBase &Builder) const {
   // If neither nusw (implied by inbounds) nor nuw is present, `Idx * Stride`
   // can wrap, so multiple index values can address the same offset in the

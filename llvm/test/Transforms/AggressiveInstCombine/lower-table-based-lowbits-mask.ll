@@ -115,7 +115,7 @@ define i16 @pos_i16(i16 %x, i64 %i) {
 define i32 @neg_bad_element(i32 %x, i64 %i) {
 ; CHECK-LABEL: @neg_bad_element(
 ; CHECK-NEXT:    [[P:%.*]] = getelementptr inbounds [32 x i32], ptr @masks32_bad, i64 0, i64 [[I:%.*]]
-; CHECK-NEXT:    [[M:%.*]] = load i32, ptr [[P]], align 4
+; CHECK-NEXT:    [[M:%.*]] = load i32, ptr [[P]], align 4, !range [[RNG0:![0-9]+]]
 ; CHECK-NEXT:    [[AND:%.*]] = and i32 [[M]], [[X:%.*]]
 ; CHECK-NEXT:    ret i32 [[AND]]
 ;
@@ -154,7 +154,7 @@ define i32 @neg_weak(i32 %x, i64 %i) {
 define i32 @neg_bitwidth_plus1(i32 %x, i64 %i) {
 ; CHECK-LABEL: @neg_bitwidth_plus1(
 ; CHECK-NEXT:    [[P:%.*]] = getelementptr inbounds [33 x i32], ptr @masks32_33, i64 0, i64 [[I:%.*]]
-; CHECK-NEXT:    [[M:%.*]] = load i32, ptr [[P]], align 4
+; CHECK-NEXT:    [[M:%.*]] = load i32, ptr [[P]], align 4, !range [[RNG1:![0-9]+]]
 ; CHECK-NEXT:    [[AND:%.*]] = and i32 [[M]], [[X:%.*]]
 ; CHECK-NEXT:    ret i32 [[AND]]
 ;
@@ -168,7 +168,7 @@ define i32 @neg_bitwidth_plus1(i32 %x, i64 %i) {
 define i128 @neg_i128(i128 %x, i64 %i) {
 ; CHECK-LABEL: @neg_i128(
 ; CHECK-NEXT:    [[P:%.*]] = getelementptr inbounds [4 x i128], ptr @masks128, i64 0, i64 [[I:%.*]]
-; CHECK-NEXT:    [[M:%.*]] = load i128, ptr [[P]], align 16
+; CHECK-NEXT:    [[M:%.*]] = load i128, ptr [[P]], align 16, !range [[RNG2:![0-9]+]]
 ; CHECK-NEXT:    [[AND:%.*]] = and i128 [[M]], [[X:%.*]]
 ; CHECK-NEXT:    ret i128 [[AND]]
 ;
@@ -182,7 +182,7 @@ define i32 @neg_wrong_scale(i32 %x, i64 %i) {
 ; CHECK-LABEL: @neg_wrong_scale(
 ; CHECK-NEXT:    [[OFF:%.*]] = shl i64 [[I:%.*]], 3
 ; CHECK-NEXT:    [[P:%.*]] = getelementptr inbounds i8, ptr @masks32, i64 [[OFF]]
-; CHECK-NEXT:    [[M:%.*]] = load i32, ptr [[P]], align 4
+; CHECK-NEXT:    [[M:%.*]] = load i32, ptr [[P]], align 4, !range [[RNG0]]
 ; CHECK-NEXT:    [[AND:%.*]] = and i32 [[M]], [[X:%.*]]
 ; CHECK-NEXT:    ret i32 [[AND]]
 ;
@@ -227,7 +227,7 @@ define i32 @neg_volatile(i32 %x, i64 %i) {
 define i32 @neg_no_nusw(i32 %x, i64 %i) {
 ; CHECK-LABEL: @neg_no_nusw(
 ; CHECK-NEXT:    [[P:%.*]] = getelementptr [32 x i32], ptr @masks32, i64 0, i64 [[I:%.*]]
-; CHECK-NEXT:    [[M:%.*]] = load i32, ptr [[P]], align 4
+; CHECK-NEXT:    [[M:%.*]] = load i32, ptr [[P]], align 4, !range [[RNG3:![0-9]+]]
 ; CHECK-NEXT:    [[AND:%.*]] = and i32 [[M]], [[X:%.*]]
 ; CHECK-NEXT:    ret i32 [[AND]]
 ;
@@ -242,7 +242,7 @@ define i32 @neg_no_nusw(i32 %x, i64 %i) {
 define i32 @neg_nusw_only(i32 %x, i64 %i) {
 ; CHECK-LABEL: @neg_nusw_only(
 ; CHECK-NEXT:    [[P:%.*]] = getelementptr nusw [32 x i32], ptr @masks32, i64 0, i64 [[I:%.*]]
-; CHECK-NEXT:    [[M:%.*]] = load i32, ptr [[P]], align 4
+; CHECK-NEXT:    [[M:%.*]] = load i32, ptr [[P]], align 4, !range [[RNG3]]
 ; CHECK-NEXT:    [[AND:%.*]] = and i32 [[M]], [[X:%.*]]
 ; CHECK-NEXT:    ret i32 [[AND]]
 ;

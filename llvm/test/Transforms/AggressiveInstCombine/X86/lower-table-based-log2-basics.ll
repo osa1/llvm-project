@@ -188,7 +188,7 @@ define i32 @log2_128(i128 noundef %0) {
 ; CHECK-NEXT:    [[TMP17:%.*]] = lshr i128 [[TMP16]], 121
 ; CHECK-NEXT:    [[TMP18:%.*]] = trunc nuw nsw i128 [[TMP17]] to i64
 ; CHECK-NEXT:    [[TMP19:%.*]] = getelementptr inbounds nuw i8, ptr @log2_128.table, i64 [[TMP18]]
-; CHECK-NEXT:    [[TMP20:%.*]] = load i8, ptr [[TMP19]], align 1
+; CHECK-NEXT:    [[TMP20:%.*]] = load i8, ptr [[TMP19]], align 1, !range [[RNG2:![0-9]+]]
 ; CHECK-NEXT:    [[TMP21:%.*]] = zext i8 [[TMP20]] to i32
 ; CHECK-NEXT:    ret i32 [[TMP21]]
 ;

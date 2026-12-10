@@ -37,7 +37,7 @@ define i8 @inbounds_gep_load_i8_align2(i64 %idx){
 define i8 @inbounds_gep_load_i8_align1(i64 %idx){
 ; CHECK-LABEL: @inbounds_gep_load_i8_align1(
 ; CHECK-NEXT:    [[TMP1:%.*]] = getelementptr inbounds i8, ptr @constarray1, i64 [[IDX:%.*]]
-; CHECK-NEXT:    [[TMP2:%.*]] = load i8, ptr [[TMP1]], align 1
+; CHECK-NEXT:    [[TMP2:%.*]] = load i8, ptr [[TMP1]], align 1, !range [[RNG0:![0-9]+]]
 ; CHECK-NEXT:    ret i8 [[TMP2]]
 ;
   %1 = getelementptr inbounds i8, ptr @constarray1, i64 %idx

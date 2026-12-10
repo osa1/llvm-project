@@ -21,9 +21,11 @@
 #include "llvm/Analysis/ConstantFolding.h"
 #include "llvm/Analysis/DomTreeUpdater.h"
 #include "llvm/Analysis/GlobalsModRef.h"
+#include "llvm/Analysis/Loads.h"
 #include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/Analysis/TargetTransformInfo.h"
 #include "llvm/Analysis/ValueTracking.h"
+#include "llvm/IR/ConstantRange.h"
 #include "llvm/IR/DataLayout.h"
 #include "llvm/IR/Dominators.h"
 #include "llvm/IR/Function.h"
@@ -58,6 +60,8 @@ STATISTIC(NumSelectCTLZFolded,
 STATISTIC(NumMemSetsGuarded, "Number of memsets guarded for a zero length");
 STATISTIC(NumTableBasedLowBitsMask,
           "Number of low-bits mask table loads folded to (1 << i) - 1");
+STATISTIC(NumConstGlobalLoadRanges,
+          "Number of loads from constant globals given range metadata");
 
 static cl::opt<unsigned> MaxInstrsToScan(
     "aggressive-instcombine-max-scan-instrs", cl::init(64), cl::Hidden,
@@ -72,6 +76,12 @@ static cl::opt<unsigned>
     MemChrInlineThreshold("memchr-inline-threshold", cl::init(3), cl::Hidden,
                           cl::desc("The maximum length of a constant string to "
                                    "inline a memchr call."));
+
+static cl::opt<unsigned> MaxConstGlobalRangeElements(
+    "aggressive-instcombine-max-const-global-range-elements", cl::init(1024),
+    cl::Hidden,
+    cl::desc("The maximum number of elements of a constant global to scan to "
+             "compute the range of a load from the global."));
 
 namespace llvm {
 extern cl::opt<bool> ProfcheckDisableMetadataFixes;
@@ -1954,6 +1964,49 @@ static bool foldPatternedLoads(Instruction &I, const DataLayout &DL) {
   return true;
 }
 
+/// If \p I is an integer load from a constant global with a variable index,
+/// attach `!range` metadata covering every element the load can read.
+static bool addRangeToConstGlobalLoad(Instruction &I) {
+  auto *LI = dyn_cast<LoadInst>(&I);
+  // Loads replaced by earlier folds have no uses left.
+  if (!LI || LI->use_empty() || !LI->getType()->isIntegerTy() ||
+      LI->hasMetadata(LLVMContext::MD_range))
+    return false;
+
+  std::optional<ConstGlobalLoad> GlobalLoad = ConstGlobalLoad::fromLoadInst(LI);
+  if (!GlobalLoad ||
+      GlobalLoad->getElementCount() > MaxConstGlobalRangeElements)
+    return false;
+
+  ConstantRange Range =
+      ConstantRange::getEmpty(LI->getType()->getIntegerBitWidth());
+  for (uint64_t Idx = 0, E = GlobalLoad->getElementCount(); Idx != E; ++Idx) {
+    Constant *Elt = GlobalLoad->getExactElementAt(Idx);
+    // The load is poison when it reads a poison element, with or without
+    // `!range`.
+    if (isa_and_nonnull<PoisonValue>(Elt))
+      continue;
+    // Give up on anything else that is not an integer constant. In particular,
+    // `!range` would turn an out-of-range `undef` into poison, making the
+    // program less defined.
+    auto *CI = dyn_cast_or_null<ConstantInt>(Elt);
+    if (!CI)
+      return false;
+    Range = Range.unionWith(CI->getValue());
+    if (Range.isFullSet())
+      return false;
+  }
+
+  if (Range.isEmptySet())
+    return false;
+
+  LI->setMetadata(LLVMContext::MD_range,
+                  MDBuilder(LI->getContext())
+                      .createRange(Range.getLower(), Range.getUpper()));
+  ++NumConstGlobalLoadRanges;
+  return true;
+}
+
 namespace {
 class StrNCmpInliner {
 public:
@@ -2667,6 +2720,9 @@ static bool foldUnusualPatterns(Function &F, DominatorTree &DT,
                                 TargetLibraryInfo &TLI, AliasAnalysis &AA,
                                 AssumptionCache &AC, bool &MadeCFGChange) {
   bool MadeChange = false;
+  // Metadata changes don't leave dead instructions behind, so they are tracked
+  // separately to avoid the cleanup below.
+  bool MadeMetadataChange = false;
   for (BasicBlock &BB : F) {
     // Ignore unreachable basic blocks.
     if (!DT.isReachableFromEntry(&BB))
@@ -2704,6 +2760,7 @@ static bool foldUnusualPatterns(Function &F, DominatorTree &DT,
       case Instruction::Load:
         MadeChange |= tryToRecognizeTableBasedPatterns(I, DL, TTI);
         MadeChange |= foldPatternedLoads(I, DL);
+        MadeMetadataChange |= addRangeToConstGlobalLoad(I);
         break;
       case Instruction::Or:
         MadeChange |= foldConsecutiveLoads(I, DL, TTI, AA, DT);
@@ -2735,7 +2792,7 @@ static bool foldUnusualPatterns(Function &F, DominatorTree &DT,
     for (BasicBlock &BB : F)
       SimplifyInstructionsInBlock(&BB);
 
-  return MadeChange;
+  return MadeChange || MadeMetadataChange;
 }
 
 /// This is the entry point for all transforms. Pass manager differences are
