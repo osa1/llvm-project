@@ -13,19 +13,11 @@
 
 ; Check on debug outputs...
 ; CHECK: loop-idiom Scanning: F[MemsetSize_LoopVariant] Countable Loop %for.body
-; CHECK-NEXT: memset size is non-constant
 ; CHECK-NEXT: memset size is not a loop-invariant, abort
 ; CHECK: loop-idiom Scanning: F[MemsetSize_Stride_Mismatch] Countable Loop %for.body
-; CHECK-NEXT: memset size is non-constant
-; CHECK-NEXT: MemsetSizeSCEV: (4 * (sext i32 %m to i64))<nsw>
-; CHECK-NEXT: PositiveStrideSCEV: (4 + (4 * (sext i32 %m to i64))<nsw>)<nsw>
-; CHECK-NEXT: Try to fold SCEV based on loop guard
-; CHECK-NEXT: FoldedMemsetSize: (4 * (sext i32 %m to i64))<nsw>
-; CHECK-NEXT: FoldedPositiveStride: (4 + (4 * (sext i32 %m to i64))<nsw>)<nsw>
-; CHECK-NEXT: SCEV don't match, abort
+; CHECK-NEXT: memset size (4 * (sext i32 %m to i64))<nsw> does not match stride (4 + (4 * (sext i32 %m to i64))<nsw>)<nsw>, abort
 ; CHECK: loop-idiom Scanning: F[NonZeroAddressSpace] Countable Loop %for.cond1.preheader
-; CHECK-NEXT: memset size is non-constant
-; CHECK-NEXT: pointer is not in address space zero, abort
+; CHECK-NEXT: Formed memset: call void {{.*}}memset.p2.i64(ptr addrspace(2) align 4 %ar, i8 0,
 ; CHECK: loop-idiom Scanning: F[NonAffinePointer] Countable Loop %for.body
 ; CHECK-NEXT: Pointer is not affine, abort
 
@@ -156,17 +148,19 @@ define void @NonZeroAddressSpace(ptr addrspace(2) nocapture %ar, i64 %n, i64 %m)
 ; CHECK-LABEL: @NonZeroAddressSpace(
 ; CHECK-NEXT:  entry:
 ; CHECK-NEXT:    [[TMP0:%.*]] = shl nuw i64 [[M:%.*]], 2
+; CHECK-NEXT:    [[TMP3:%.*]] = mul i64 [[M]], [[N:%.*]]
+; CHECK-NEXT:    [[TMP2:%.*]] = shl i64 [[TMP3]], 2
+; CHECK-NEXT:    call void @llvm.memset.p2.i64(ptr addrspace(2) align 4 [[AR:%.*]], i8 0, i64 [[TMP2]], i1 false)
 ; CHECK-NEXT:    br label [[FOR_COND1_PREHEADER:%.*]]
 ; CHECK:       for.cond1.preheader:
 ; CHECK-NEXT:    [[I_017:%.*]] = phi i64 [ 0, [[ENTRY:%.*]] ], [ [[INC5:%.*]], [[FOR_INC4:%.*]] ]
 ; CHECK-NEXT:    [[TMP1:%.*]] = mul i64 [[M]], [[I_017]]
-; CHECK-NEXT:    [[SCEVGEP:%.*]] = getelementptr i32, ptr addrspace(2) [[AR:%.*]], i64 [[TMP1]]
+; CHECK-NEXT:    [[SCEVGEP:%.*]] = getelementptr i32, ptr addrspace(2) [[AR]], i64 [[TMP1]]
 ; CHECK-NEXT:    [[MUL:%.*]] = mul nsw i64 [[I_017]], [[M]]
-; CHECK-NEXT:    call void @llvm.memset.p2.i64(ptr addrspace(2) align 4 [[SCEVGEP]], i8 0, i64 [[TMP0]], i1 false)
 ; CHECK-NEXT:    br label [[FOR_INC4]]
 ; CHECK:       for.inc4:
 ; CHECK-NEXT:    [[INC5]] = add nuw nsw i64 [[I_017]], 1
-; CHECK-NEXT:    [[EXITCOND18_NOT:%.*]] = icmp eq i64 [[INC5]], [[N:%.*]]
+; CHECK-NEXT:    [[EXITCOND18_NOT:%.*]] = icmp eq i64 [[INC5]], [[N]]
 ; CHECK-NEXT:    br i1 [[EXITCOND18_NOT]], label [[FOR_END6:%.*]], label [[FOR_COND1_PREHEADER]]
 ; CHECK:       for.end6:
 ; CHECK-NEXT:    ret void

@@ -928,70 +928,29 @@ bool LoopIdiomRecognize::processLoopMemSet(MemSetInst *MSI,
     return false;
   }
 
-  SCEVUse MemsetSizeSCEV = SE->getSCEV(MSI->getLength());
+  // The length can be a constant or a loop-invariant run-time value.
+  const SCEV *MemsetSizeSCEV = SE->getSCEV(MSI->getLength());
+  if (!SE->isLoopInvariant(MemsetSizeSCEV, CurLoop)) {
+    LLVM_DEBUG(dbgs() << "  memset size is not a loop-invariant, abort\n");
+    return false;
+  }
 
-  bool IsNegStride = false;
-  const bool IsConstantSize = isa<ConstantInt>(MSI->getLength());
+  // processLoopStridedStore reads a constant length as a 64-bit value.
+  const APInt *ConstSize;
+  if (match(MemsetSizeSCEV, m_scev_APInt(ConstSize)) &&
+      ConstSize->getActiveBits() > 64)
+    return false;
 
-  if (IsConstantSize) {
-    // Memset size is constant.
-    // Check if the pointer stride matches the memset size. If so, then
-    // we know that every byte is touched in the loop.
-    LLVM_DEBUG(dbgs() << "  memset size is constant\n");
-    uint64_t SizeInBytes = cast<ConstantInt>(MSI->getLength())->getZExtValue();
-    const APInt *Stride;
-    if (!match(PointerStrideSCEV, m_scev_APInt(Stride)))
-      return false;
-
-    if (SizeInBytes != *Stride && SizeInBytes != -*Stride)
-      return false;
-
-    IsNegStride = SizeInBytes == -*Stride;
-  } else {
-    // Memset size is non-constant.
-    // Check if the pointer stride matches the memset size.
-    // To be conservative, the pass would not promote pointers that aren't in
-    // address space zero. Also, the pass only handles memset length and stride
-    // that are invariant for the top level loop.
-    LLVM_DEBUG(dbgs() << "  memset size is non-constant\n");
-    if (Pointer->getType()->getPointerAddressSpace() != 0) {
-      LLVM_DEBUG(dbgs() << "  pointer is not in address space zero, "
-                        << "abort\n");
-      return false;
-    }
-    if (!SE->isLoopInvariant(MemsetSizeSCEV, CurLoop)) {
-      LLVM_DEBUG(dbgs() << "  memset size is not a loop-invariant, "
-                        << "abort\n");
-      return false;
-    }
-
-    // Compare positive direction PointerStrideSCEV with MemsetSizeSCEV
-    IsNegStride = PointerStrideSCEV->isNonConstantNegative();
-    SCEVUse PositiveStrideSCEV =
-        IsNegStride ? SCEVUse(SE->getNegativeSCEV(PointerStrideSCEV))
-                    : SCEVUse(PointerStrideSCEV);
-    LLVM_DEBUG(dbgs() << "  MemsetSizeSCEV: " << *MemsetSizeSCEV << "\n"
-                      << "  PositiveStrideSCEV: " << *PositiveStrideSCEV
-                      << "\n");
-
-    if (PositiveStrideSCEV != MemsetSizeSCEV) {
-      // If an expression is covered by the loop guard, compare again and
-      // proceed with optimization if equal.
-      const SCEV *FoldedPositiveStride =
-          SE->applyLoopGuards(PositiveStrideSCEV, CurLoop);
-      const SCEV *FoldedMemsetSize =
-          SE->applyLoopGuards(MemsetSizeSCEV, CurLoop);
-
-      LLVM_DEBUG(dbgs() << "  Try to fold SCEV based on loop guard\n"
-                        << "    FoldedMemsetSize: " << *FoldedMemsetSize << "\n"
-                        << "    FoldedPositiveStride: " << *FoldedPositiveStride
-                        << "\n");
-
-      if (FoldedPositiveStride != FoldedMemsetSize) {
-        LLVM_DEBUG(dbgs() << "  SCEV don't match, abort\n");
-        return false;
-      }
-    }
+  // Every iteration must set the bytes right after (or, with a negative
+  // stride, right before) those of the previous iteration.
+  auto Guards = ScalarEvolution::LoopGuards::collectOnDemand(CurLoop, *SE);
+  std::optional<bool> IsNegStride =
+      matchStrideToSize(PointerStrideSCEV, MemsetSizeSCEV, Guards, *SE);
+  if (!IsNegStride) {
+    LLVM_DEBUG(dbgs() << "  memset size " << *MemsetSizeSCEV
+                      << " does not match stride " << *PointerStrideSCEV
+                      << ", abort\n");
+    return false;
   }
 
   // Verify that the memset value is loop invariant.  If not, we can't promote
@@ -1002,10 +961,9 @@ bool LoopIdiomRecognize::processLoopMemSet(MemSetInst *MSI,
 
   SmallPtrSet<Instruction *, 1> MSIs;
   MSIs.insert(MSI);
-  return processLoopStridedStore(Pointer, SE->getSCEV(MSI->getLength()),
-                                 MSI->getDestAlign(), SplatValue, MSI, MSIs,
-                                 cast<SCEVAddRecExpr>(Ev), BECount, IsNegStride,
-                                 /*IsLoopMemset=*/true);
+  return processLoopStridedStore(
+      Pointer, MemsetSizeSCEV, MSI->getDestAlign(), SplatValue, MSI, MSIs,
+      cast<SCEVAddRecExpr>(Ev), BECount, *IsNegStride, /*IsLoopMemset=*/true);
 }
 
 /// Return true if \p I is a (simple, loop-invariant-valued) store of the same
