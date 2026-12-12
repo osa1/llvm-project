@@ -809,6 +809,35 @@ bool LoopIdiomRecognize::processLoopMemIntrinsic(
   return MadeChange;
 }
 
+/// Check whether an access with stride \p Stride that touches \p Size bytes per
+/// iteration touches every byte between its first and last access, i.e.
+/// whether \p Stride is \p Size or -\p Size. Return std::nullopt if not, and
+/// otherwise whether the stride is negative.
+static std::optional<bool>
+matchStrideToSize(const SCEV *Stride, const SCEV *Size,
+                  ScalarEvolution::LoopGuards &Guards, ScalarEvolution &SE) {
+  // The stride is a signed offset in the index type of the pointer, and the
+  // size an unsigned length that may have another type. Compare them in the
+  // wider of the two types.
+  Type *Ty = SE.getWiderType(Stride->getType(), Size->getType());
+  Stride = SE.getNoopOrSignExtend(Stride, Ty);
+  Size = SE.getNoopOrZeroExtend(Size, Ty);
+  const SCEV *NegStride = SE.getNegativeSCEV(Stride);
+  if (Stride == Size)
+    return false;
+  if (NegStride == Size)
+    return true;
+
+  // The two may only be equal under the loop guards, e.g. a guard `n == 16`
+  // makes a stride of `n` equal to a length of 16.
+  Size = SE.applyLoopGuards(Size, Guards);
+  if (SE.applyLoopGuards(Stride, Guards) == Size)
+    return false;
+  if (SE.applyLoopGuards(NegStride, Guards) == Size)
+    return true;
+  return std::nullopt;
+}
+
 /// processLoopMemCpy - See if this memcpy can be promoted to a large memcpy
 bool LoopIdiomRecognize::processLoopMemCpy(MemCpyInst *MCI,
                                            const SCEV *BECount) {
@@ -839,67 +868,39 @@ bool LoopIdiomRecognize::processLoopMemCpy(MemCpyInst *MCI,
                                          m_SpecificLoop(CurLoop))))
     return false;
 
-  const SCEV *SizeEv;
-  bool IsNegStride;
-  if (auto *CI = dyn_cast<ConstantInt>(MCI->getLength())) {
-    const APInt *StoreStrideValue, *LoadStrideValue;
-    if (!match(StoreStrideEv, m_scev_APInt(StoreStrideValue)) ||
-        !match(LoadStrideEv, m_scev_APInt(LoadStrideValue)))
-      return false;
+  // The length can be a constant or a loop-invariant run-time value.
+  const SCEV *SizeEv = SE->getSCEV(MCI->getLength());
+  if (!SE->isLoopInvariant(SizeEv, CurLoop))
+    return false;
 
-    // Reject memcpys that are so large that they overflow an unsigned.
-    uint64_t SizeInBytes = CI->getZExtValue();
-    if ((SizeInBytes >> 32) != 0)
-      return false;
+  // processLoopStoreOfLoopLoad reads a constant length as a 64-bit value.
+  const APInt *ConstSize;
+  if (match(SizeEv, m_scev_APInt(ConstSize)) && ConstSize->getActiveBits() > 64)
+    return false;
 
-    // Huge stride value - give up
-    if (StoreStrideValue->getBitWidth() > 64 ||
-        LoadStrideValue->getBitWidth() > 64)
-      return false;
-
-    if (SizeInBytes != *StoreStrideValue && SizeInBytes != -*StoreStrideValue) {
-      ORE.emit([&]() {
-        return OptimizationRemarkMissed(DEBUG_TYPE, "SizeStrideUnequal", MCI)
-               << ore::NV("Inst", "memcpy") << " in "
-               << ore::NV("Function", MCI->getFunction())
-               << " function will not be hoisted: "
-               << ore::NV("Reason", "memcpy size is not equal to stride");
-      });
-      return false;
-    }
-
-    // Check if the load stride matches the store stride. The strides can have
-    // different types when the pointers have different index widths, so
-    // compare the values.
-    if (!APInt::isSameValue(*StoreStrideValue, *LoadStrideValue,
-                            /*SignedCompare=*/true))
-      return false;
-
-    SizeEv = SE->getConstant(Dest->getType(), SizeInBytes);
-    IsNegStride = SizeInBytes == -*StoreStrideValue;
-  } else {
-    // Same rules as processLoopMemSet.
-    if (Dest->getType()->getPointerAddressSpace() != 0 ||
-        Source->getType()->getPointerAddressSpace() != 0)
-      return false;
-    if (StoreStrideEv != LoadStrideEv)
-      return false;
-    SizeEv = SE->getSCEV(MCI->getLength());
-    if (!SE->isLoopInvariant(SizeEv, CurLoop))
-      return false;
-    IsNegStride = StoreStrideEv->isNonConstantNegative();
-    const SCEV *PositiveStride =
-        IsNegStride ? SE->getNegativeSCEV(StoreStrideEv) : StoreStrideEv;
-    if (PositiveStride != SizeEv &&
-        SE->applyLoopGuards(PositiveStride, CurLoop) !=
-            SE->applyLoopGuards(SizeEv, CurLoop))
-      return false;
+  // Every iteration must copy the bytes right after (or, with a negative
+  // stride, right before) those of the previous iteration, for both the store
+  // and the load.
+  auto Guards = ScalarEvolution::LoopGuards::collectOnDemand(CurLoop, *SE);
+  std::optional<bool> IsNegStride =
+      matchStrideToSize(StoreStrideEv, SizeEv, Guards, *SE);
+  if (!IsNegStride) {
+    ORE.emit([&]() {
+      return OptimizationRemarkMissed(DEBUG_TYPE, "SizeStrideUnequal", MCI)
+             << ore::NV("Inst", "memcpy") << " in "
+             << ore::NV("Function", MCI->getFunction())
+             << " function will not be hoisted: "
+             << ore::NV("Reason", "memcpy size is not equal to stride");
+    });
+    return false;
   }
+  if (matchStrideToSize(LoadStrideEv, SizeEv, Guards, *SE) != IsNegStride)
+    return false;
 
   return processLoopStoreOfLoopLoad(
       Dest, Source, SizeEv, MCI->getDestAlign(), MCI->getSourceAlign(), MCI,
       MCI, cast<SCEVAddRecExpr>(StoreEv), cast<SCEVAddRecExpr>(LoadEv), BECount,
-      IsNegStride);
+      *IsNegStride);
 }
 
 /// processLoopMemSet - See if this memset can be promoted to a large memset.
