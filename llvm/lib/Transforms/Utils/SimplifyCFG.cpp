@@ -189,6 +189,11 @@ static cl::opt<bool> EnableMergeCompatibleInvokes(
     "simplifycfg-merge-compatible-invokes", cl::Hidden, cl::init(true),
     cl::desc("Allow SimplifyCFG to merge invokes together when appropriate"));
 
+static cl::opt<unsigned> MaxMergeIdenticalBBSize(
+    "simplifycfg-max-merge-identical-bb-size", cl::Hidden, cl::init(8),
+    cl::desc("Maximum number of non-terminator instructions in a block for it "
+             "to be merged with an identical block"));
+
 static cl::opt<unsigned> MaxSwitchCasesPerResult(
     "max-switch-cases-per-result", cl::Hidden, cl::init(16),
     cl::desc("Limit cases to analyze when converting a switch to select"));
@@ -2272,6 +2277,31 @@ static bool canSinkInstructions(
   return true;
 }
 
+/// Update \p I0 so that it can replace the equivalent instruction \p I on the
+/// control flow paths that executed \p I: merge the debug locations and
+/// intersect the metadata, IR flags and call attributes of both instructions.
+/// \p I0 and \p I must be the same operation as checked by
+/// Instruction::isSameOperationAs with CompareUsingIntersectedAttrs.
+static void combineCommonInstruction(Instruction *I0, const Instruction *I) {
+  // The debug location for the "common" instruction is the merged locations of
+  // all the commoned instructions.
+  I0->applyMergedLocation(I0->getDebugLoc(), I->getDebugLoc());
+  combineMetadataForCSE(I0, I, /*DoesKMove=*/true);
+  // We mark branch weights explicitly unknown for select instructions as the
+  // select now executes on the paths of both instructions, whose conditions
+  // may not be independent of the select condition.
+  if (auto *SI = dyn_cast<SelectInst>(I0))
+    setExplicitlyUnknownBranchWeightsIfProfiled(*SI, DEBUG_TYPE);
+  I0->andIRFlags(I);
+  if (auto *CB = dyn_cast<CallBase>(I0)) {
+    bool Success = CB->tryIntersectAttributes(cast<CallBase>(I));
+    assert(Success && "We should not be trying to combine callbases "
+                      "with non-intersectable attributes");
+    // For NDEBUG Compile.
+    (void)Success;
+  }
+}
+
 // Assuming canSinkInstructions(Blocks) has returned true, sink the last
 // instruction of every block in Blocks to their common successor, commoning
 // into one instruction.
@@ -2324,33 +2354,15 @@ static void sinkLastInstruction(ArrayRef<BasicBlock*> Blocks) {
 
   I0->moveBefore(*BBEnd, BBEnd->getFirstInsertionPt());
 
-  // Update metadata and IR flags, and merge debug locations.
+  // Update metadata and IR flags, and merge debug locations. We start with the
+  // original location of the "common" instruction and iteratively merge each
+  // location in the loop below.
+  // This is an N-way merge, which will be inefficient if I0 is a CallInst.
+  // However, as N-way merge for CallInst is rare, so we use simplified API
+  // instead of using complex API for N-way merge.
   for (auto *I : Insts)
-    if (I != I0) {
-      // The debug location for the "common" instruction is the merged locations
-      // of all the commoned instructions.  We start with the original location
-      // of the "common" instruction and iteratively merge each location in the
-      // loop below.
-      // This is an N-way merge, which will be inefficient if I0 is a CallInst.
-      // However, as N-way merge for CallInst is rare, so we use simplified API
-      // instead of using complex API for N-way merge.
-      I0->applyMergedLocation(I0->getDebugLoc(), I->getDebugLoc());
-      combineMetadataForCSE(I0, I, true);
-      // We mark branch weights explicitly unknown for select instructions as we
-      // might be sinking through control flow with conditions not independent
-      // of the select condition, or pulling multiple conditions together
-      // through a phi node.
-      if (auto *SI = dyn_cast<SelectInst>(I0))
-        setExplicitlyUnknownBranchWeightsIfProfiled(*SI, DEBUG_TYPE);
-      I0->andIRFlags(I);
-      if (auto *CB = dyn_cast<CallBase>(I0)) {
-        bool Success = CB->tryIntersectAttributes(cast<CallBase>(I));
-        assert(Success && "We should not be trying to sink callbases "
-                          "with non-intersectable attributes");
-        // For NDEBUG Compile.
-        (void)Success;
-      }
-    }
+    if (I != I0)
+      combineCommonInstruction(I0, I);
 
   for (User *U : make_early_inc_range(I0->users())) {
     // canSinkLastInstruction checked that all instructions are only used by
@@ -8167,9 +8179,21 @@ struct EqualBBWrapper {
   using Phi2IVsMap = DenseMap<PHINode *, BB2ValueMap>;
   Phi2IVsMap *PhiPredIVs;
 
+  // Precomputed result of computeHash(), as hashing is O(|BB|).
+  unsigned Hash = 0;
+
+  /// The instructions of \p BB that are compared for equality, i.e. all but
+  /// the terminator.
+  template <typename BasicBlockT>
+  static auto nonTerminatorInsts(BasicBlockT *BB) {
+    return make_range(BB->begin(), BB->getTerminator()->getIterator());
+  }
+
   // We only merge the identical non-entry BBs with
   // - terminator unconditional br to Succ (pending relaxation),
-  // - does not have address taken / weird control.
+  // - does not have address taken / weird control,
+  // - at most MaxMergeIdenticalBBSize other instructions, which satisfy
+  //   canInstBeMerged.
   static bool canBeMerged(const BasicBlock *BB) {
     assert(BB && "Expected non-null BB");
     // Entry block cannot be eliminated or have predecessors.
@@ -8189,52 +8213,109 @@ struct EqualBBWrapper {
     if (BB->hasAddressTaken() || BB->isEHPad())
       return false;
 
-    // TODO: relax this condition to merge equal blocks with >1 instructions?
-    // Here, we use a O(1) form of the O(n) comparison of `size() != 1`.
-    if (&BB->front() != &BB->back())
-      return false;
-
     // The BB must have at least one predecessor.
     if (pred_empty(BB))
       return false;
 
+    // Count the instructions while checking them instead of using
+    // BB->size(), which is O(|BB|) even for large blocks.
+    unsigned NumInsts = 0;
+    for (const Instruction &I : nonTerminatorInsts(BB))
+      if (++NumInsts > MaxMergeIdenticalBBSize ||
+          !canInstBeMerged(I, BI->getSuccessor()))
+        return false;
+
     return true;
+  }
+
+  static bool canInstBeMerged(const Instruction &I, const BasicBlock *Succ) {
+    // PHIs would have to be updated with the predecessors of the merged block.
+    if (isa<PHINode>(I) || I.getType()->isTokenTy())
+      return false;
+
+    // Be conservative with inline-asm, and do not merge calls that must not be
+    // merged or whose control dependence must not change.
+    if (const auto *CB = dyn_cast<CallBase>(&I))
+      if (CB->isInlineAsm() || CB->cannotMerge() || CB->isConvergent())
+        return false;
+
+    // The value must only be used in its own block or by PHIs in Succ on the
+    // edge from its block. This lets isEqual() match up the values defined in
+    // two blocks by their position, and guarantees that no use outside of the
+    // PHIs refers to values of a block that becomes unreachable after merging.
+    const BasicBlock *BB = I.getParent();
+    return all_of(I.uses(), [&](const Use &U) {
+      const auto *UI = cast<Instruction>(U.getUser());
+      if (UI->getParent() == BB)
+        return true;
+      const auto *PN = dyn_cast<PHINode>(UI);
+      return PN && PN->getParent() == Succ && PN->getIncomingBlock(U) == BB;
+    });
+  }
+
+  /// Compute a hash of the instructions of BB and the incoming values of the
+  /// PHIs in its successor that is consistent with isEqual(). Values defined
+  /// in BB are not hashed by identity, as identical blocks define different
+  /// values.
+  unsigned computeHash() const {
+    BasicBlock *Succ = cast<UncondBrInst>(BB->getTerminator())->getSuccessor();
+    auto HashValue = [&](const Value *V) {
+      if (const auto *I = dyn_cast<Instruction>(V); I && I->getParent() == BB)
+        return hash_value(I->getOpcode());
+      return hash_value(V);
+    };
+
+    // Initially, we tried to just use the successor BB as the hash, but
+    // including the incoming PHI values leads to better performance.
+    hash_code H = hash_value(Succ);
+    for (const Instruction &I : nonTerminatorInsts(BB)) {
+      H = hash_combine(H, I.getOpcode(), I.getType());
+      for (const Value *Op : I.operand_values())
+        H = hash_combine(H, HashValue(Op));
+    }
+    for (PHINode &Phi : Succ->phis())
+      H = hash_combine(H, HashValue((*PhiPredIVs)[&Phi][BB]));
+    return H;
   }
 };
 
 template <> struct llvm::DenseMapInfo<const EqualBBWrapper *> {
-  static unsigned getHashValue(const EqualBBWrapper *EBW) {
-    BasicBlock *BB = EBW->BB;
-    UncondBrInst *BI = cast<UncondBrInst>(BB->getTerminator());
-    assert(BB->size() == 1 && "Expected just a single branch in the BB");
+  static unsigned getHashValue(const EqualBBWrapper *EBW) { return EBW->Hash; }
 
-    // Since we assume the BB is just a single UncondBrInst with a single
-    // successor, we hash as the BB and the incoming Values of its successor
-    // PHIs. Initially, we tried to just use the successor BB as the hash, but
-    // including the incoming PHI values leads to better performance.
-    // We also tried to build a map from BB -> Succs.IncomingValues ahead of
-    // time and passing it in EqualBBWrapper, but this slowed down the average
-    // compile time without having any impact on the worst case compile time.
-    BasicBlock *Succ = BI->getSuccessor();
-    auto PhiValsForBB = map_range(Succ->phis(), [&](PHINode &Phi) {
-      return (*EBW->PhiPredIVs)[&Phi][BB];
-    });
-    return hash_combine(Succ, hash_combine_range(PhiValsForBB));
-  }
   static bool isEqual(const EqualBBWrapper *LHS, const EqualBBWrapper *RHS) {
+    if (LHS->Hash != RHS->Hash)
+      return false;
+
     BasicBlock *A = LHS->BB;
     BasicBlock *B = RHS->BB;
-
-    // FIXME: we checked that the size of A and B are both 1 in
-    // mergeIdenticalUncondBBs to make the Case list smaller to
-    // improve performance. If we decide to support BasicBlocks with more
-    // than just a single instruction, we need to check that A.size() ==
-    // B.size() here, and we need to check more than just the BranchInsts
-    // for equality.
-
     UncondBrInst *ABI = cast<UncondBrInst>(A->getTerminator());
     UncondBrInst *BBI = cast<UncondBrInst>(B->getTerminator());
     if (ABI->getSuccessor() != BBI->getSuccessor())
+      return false;
+
+    // Compare the instructions of A and B pairwise. The values defined by each
+    // pair are interchangeable if all pairs perform the same operation on the
+    // same operands, as canBeMerged() checked that they are only used in their
+    // own block or by the PHIs in the successor.
+    SmallDenseMap<const Value *, const Value *, 8> AToB;
+    auto ValuesMatch = [&](const Value *VA, const Value *VB) {
+      return VA == VB || AToB.lookup(VA) == VB;
+    };
+    auto InstsA = EqualBBWrapper::nonTerminatorInsts(A);
+    auto InstsB = EqualBBWrapper::nonTerminatorInsts(B);
+    auto ItA = InstsA.begin(), ItB = InstsB.begin();
+    for (; ItA != InstsA.end() && ItB != InstsB.end(); ++ItA, ++ItB) {
+      const Instruction &IA = *ItA;
+      const Instruction &IB = *ItB;
+      if (!IA.isSameOperationAs(&IB,
+                                Instruction::CompareUsingIntersectedAttrs) ||
+          MMRAMetadata(IA) != MMRAMetadata(IB) ||
+          !all_of_zip(IA.operand_values(), IB.operand_values(), ValuesMatch))
+        return false;
+      AToB.try_emplace(&IA, &IB);
+    }
+    // Both blocks must have the same number of instructions.
+    if (ItA != InstsA.end() || ItB != InstsB.end())
       return false;
 
     // Need to check that PHIs in successor have matching values.
@@ -8243,7 +8324,7 @@ template <> struct llvm::DenseMapInfo<const EqualBBWrapper *> {
       // Replace O(|Pred|) Phi.getIncomingValueForBlock with this O(1) hashmap
       // query.
       auto &PredIVs = (*LHS->PhiPredIVs)[&Phi];
-      return PredIVs[A] == PredIVs[B];
+      return ValuesMatch(PredIVs[A], PredIVs[B]);
     };
     return all_of(Succ->phis(), IfPhiIVMatch);
   }
@@ -8282,6 +8363,9 @@ static bool mergeIdenticalBBs(ArrayRef<BasicBlock *> Candidates) {
     for (auto &IV : Phi->incoming_values())
       IVs.insert({Phi->getIncomingBlock(IV), IV.get()});
   }
+
+  for (EqualBBWrapper &EBW : BBs2Merge)
+    EBW.Hash = EBW.computeHash();
 
   // Group duplicates using DenseSet with custom equality/hashing.
   // Build a set such that if the EqualBBWrapper exists in the set and another
@@ -8331,6 +8415,13 @@ static bool mergeIdenticalBBs(ArrayRef<BasicBlock *> Candidates) {
 
     // Redirect all edges into DeadPred to KeepPred.
     RedirectIncomingEdges(DeadBB, KeepBB);
+
+    // The instructions of KeepBB now also execute on the paths that went
+    // through DeadBB.
+    for (auto [KeepI, DeadI] :
+         zip_equal(EqualBBWrapper::nonTerminatorInsts(KeepBB),
+                   EqualBBWrapper::nonTerminatorInsts(DeadBB)))
+      combineCommonInstruction(&KeepI, &DeadI);
 
     // Now DeadBB should become unreachable; leave DCE to later,
     // but we can try to simplify it if it only branches to Succ.

@@ -330,7 +330,7 @@ define void @ucmp_gt_not_same_succ(i32 %a, i32 %b) {
 ; CHECK-NEXT:    call void @foo()
 ; CHECK-NEXT:    br label %[[BB2]]
 ; CHECK:       [[BB3]]:
-; CHECK-NEXT:    call void @foo()
+; CHECK-NEXT:    call void @bar()
 ; CHECK-NEXT:    br label %[[BB2]]
 ; CHECK:       [[BB2]]:
 ; CHECK-NEXT:    ret void
@@ -346,7 +346,7 @@ bb1:
   br label %bb2
 
 bb3:
-  call void @foo()
+  call void @bar()
   br label %bb2
 
 bb2:
@@ -583,7 +583,7 @@ define void @ucmp_gt_unreachable_no_two_equal_cases(i32 %a, i32 %b) {
 ; CHECK-NEXT:    call void @foo()
 ; CHECK-NEXT:    br label %[[BB2]]
 ; CHECK:       [[BB3]]:
-; CHECK-NEXT:    call void @foo()
+; CHECK-NEXT:    call void @bar()
 ; CHECK-NEXT:    br label %[[BB2]]
 ; CHECK:       [[BB2]]:
 ; CHECK-NEXT:    ret void
@@ -602,7 +602,7 @@ bb1:
   br label %bb2
 
 bb3:
-  call void @foo()
+  call void @bar()
   br label %bb2
 
 bb2:
@@ -649,7 +649,7 @@ define void @ucmp_gt_unreachable_default_not_unreachable(i32 %a, i32 %b) {
 ; CHECK:       [[BB2]]:
 ; CHECK-NEXT:    ret void
 ; CHECK:       [[NOT_UNREACHABLE]]:
-; CHECK-NEXT:    call void @foo()
+; CHECK-NEXT:    call void @bar()
 ; CHECK-NEXT:    br label %[[BB2]]
 ;
   %res = call i8 @llvm.ucmp.i8.i32(i32 %a, i32 %b)
@@ -667,7 +667,7 @@ bb2:
   ret void
 
 not.unreachable:
-  call void @foo()
+  call void @bar()
   br label %bb2
 }
 
@@ -702,6 +702,7 @@ unreachable:
 
 declare void @use(i8)
 declare void @foo()
+declare void @bar()
 ;.
 ; CHECK: [[META0]] = !{}
 ; CHECK: [[PROF1]] = !{!"branch_weights", i32 5, i32 30}

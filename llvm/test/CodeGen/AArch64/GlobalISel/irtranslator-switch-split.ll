@@ -29,12 +29,13 @@ define i32 @scanfile(i32 %call148, ptr %p) {
 ; CHECK-NEXT:    b.eq LBB0_10
 ; CHECK-NEXT:  ; %bb.4: ; %entry
 ; CHECK-NEXT:    cmp w8, #2
-; CHECK-NEXT:    b.eq LBB0_6
+; CHECK-NEXT:    b.eq LBB0_11
 ; CHECK-NEXT:  ; %bb.5: ; %entry
 ; CHECK-NEXT:    cmp w8, #3
 ; CHECK-NEXT:    b.ne LBB0_2
-; CHECK-NEXT:  LBB0_6: ; %sw.bb300
+; CHECK-NEXT:  ; %bb.6: ; %sw.bb300
 ; CHECK-NEXT:    bl _logg
+; CHECK-NEXT:    add w0, w0, #1
 ; CHECK-NEXT:    ldp x29, x30, [sp], #16 ; 16-byte Folded Reload
 ; CHECK-NEXT:    ret
 ; CHECK-NEXT:  LBB0_7: ; %entry
@@ -48,6 +49,10 @@ define i32 @scanfile(i32 %call148, ptr %p) {
 ; CHECK-NEXT:    brk #0x1
 ; CHECK-NEXT:  LBB0_10: ; %sw.bb178
 ; CHECK-NEXT:    str wzr, [x1]
+; CHECK-NEXT:    ldp x29, x30, [sp], #16 ; 16-byte Folded Reload
+; CHECK-NEXT:    ret
+; CHECK-NEXT:  LBB0_11: ; %sw.bb200
+; CHECK-NEXT:    bl _logg
 ; CHECK-NEXT:    ldp x29, x30, [sp], #16 ; 16-byte Folded Reload
 ; CHECK-NEXT:    ret
 entry:
@@ -74,7 +79,8 @@ sw.bb200:
 
 sw.bb300:
   %res2 = call i32 (...) @logg()
-  ret i32 %res2
+  %res3 = add i32 %res2, 1
+  ret i32 %res3
 
 common.ret:                                       ; preds = %sw.bb178, %sw.bb152, %entry
   ret i32 0

@@ -238,3 +238,431 @@ exit:
   %phi = phi i32 [ 0, %entry ], [ 1, %bb1 ], [ 1, %bb2 ]
   ret i32 %phi
 }
+
+; The arms %arm0 and %arm1 are identical and contain more than just a branch.
+; The values they define only differ by name and flow into the successor PHI.
+define noundef i64 @switch_dup_arms_multi_inst(ptr noalias nofree noundef readonly align 8 captures(none) dereferenceable(16) %f) unnamed_addr {
+;
+; SIMPLIFY-CFG-LABEL: define noundef i64 @switch_dup_arms_multi_inst(
+; SIMPLIFY-CFG-SAME: ptr noalias nofree noundef readonly align 8 captures(none) dereferenceable(16) [[F:%.*]]) unnamed_addr {
+; SIMPLIFY-CFG-NEXT:  [[START:.*]]:
+; SIMPLIFY-CFG-NEXT:    [[TMP0:%.*]] = load i64, ptr [[F]], align 8
+; SIMPLIFY-CFG-NEXT:    [[_2:%.*]] = tail call i64 @llvm.usub.sat.i64(i64 [[TMP0]], i64 1)
+; SIMPLIFY-CFG-NEXT:    switch i64 [[_2]], label %[[DEFAULT_UNREACHABLE:.*]] [
+; SIMPLIFY-CFG-NEXT:      i64 0, label %[[ARM0:.*]]
+; SIMPLIFY-CFG-NEXT:      i64 1, label %[[ARM0]]
+; SIMPLIFY-CFG-NEXT:      i64 2, label %[[EXIT:.*]]
+; SIMPLIFY-CFG-NEXT:      i64 3, label %[[ARM3:.*]]
+; SIMPLIFY-CFG-NEXT:    ]
+; SIMPLIFY-CFG:       [[DEFAULT_UNREACHABLE]]:
+; SIMPLIFY-CFG-NEXT:    unreachable
+; SIMPLIFY-CFG:       [[ARM0]]:
+; SIMPLIFY-CFG-NEXT:    [[TMP1:%.*]] = getelementptr inbounds nuw i8, ptr [[F]], i64 8
+; SIMPLIFY-CFG-NEXT:    [[TMP2:%.*]] = load i64, ptr [[TMP1]], align 8
+; SIMPLIFY-CFG-NEXT:    br label %[[EXIT]]
+; SIMPLIFY-CFG:       [[ARM3]]:
+; SIMPLIFY-CFG-NEXT:    br label %[[EXIT]]
+; SIMPLIFY-CFG:       [[EXIT]]:
+; SIMPLIFY-CFG-NEXT:    [[_0_SROA_0_0:%.*]] = phi i64 [ [[TMP2]], %[[ARM0]] ], [ 7, %[[START]] ], [ 9, %[[ARM3]] ]
+; SIMPLIFY-CFG-NEXT:    ret i64 [[_0_SROA_0_0]]
+;
+start:
+  %0 = load i64, ptr %f, align 8
+  %_2 = tail call i64 @llvm.usub.sat.i64(i64 %0, i64 1)
+  switch i64 %_2, label %default.unreachable [
+  i64 0, label %arm0
+  i64 1, label %arm1
+  i64 2, label %exit
+  i64 3, label %arm3
+  ]
+
+default.unreachable:
+  unreachable
+
+arm0:
+  %1 = getelementptr inbounds nuw i8, ptr %f, i64 8
+  %2 = load i64, ptr %1, align 8
+  br label %exit
+
+arm1:
+  %3 = getelementptr inbounds nuw i8, ptr %f, i64 8
+  %4 = load i64, ptr %3, align 8
+  br label %exit
+
+arm3:
+  br label %exit
+
+exit:
+  %_0.sroa.0.0 = phi i64 [ %2, %arm0 ], [ %4, %arm1 ], [ 9, %arm3 ], [ 7, %start ]
+  ret i64 %_0.sroa.0.0
+}
+
+declare i64 @llvm.usub.sat.i64(i64, i64)
+
+declare void @foo(i32)
+
+; Identical arms with side effects can be merged.
+define void @switch_dup_arms_multi_inst_side_effects(i32 %x, i32 %a, ptr %p) {
+;
+; SIMPLIFY-CFG-LABEL: define void @switch_dup_arms_multi_inst_side_effects(
+; SIMPLIFY-CFG-SAME: i32 [[X:%.*]], i32 [[A:%.*]], ptr [[P:%.*]]) {
+; SIMPLIFY-CFG-NEXT:  [[ENTRY:.*:]]
+; SIMPLIFY-CFG-NEXT:    switch i32 [[X]], label %[[EXIT:.*]] [
+; SIMPLIFY-CFG-NEXT:      i32 0, label %[[ARM0:.*]]
+; SIMPLIFY-CFG-NEXT:      i32 1, label %[[ARM0]]
+; SIMPLIFY-CFG-NEXT:    ]
+; SIMPLIFY-CFG:       [[ARM0]]:
+; SIMPLIFY-CFG-NEXT:    [[ADD0:%.*]] = add i32 [[A]], 1
+; SIMPLIFY-CFG-NEXT:    call void @foo(i32 [[ADD0]])
+; SIMPLIFY-CFG-NEXT:    store i32 [[ADD0]], ptr [[P]], align 4
+; SIMPLIFY-CFG-NEXT:    br label %[[EXIT]]
+; SIMPLIFY-CFG:       [[EXIT]]:
+; SIMPLIFY-CFG-NEXT:    ret void
+;
+entry:
+  switch i32 %x, label %exit [
+  i32 0, label %arm0
+  i32 1, label %arm1
+  ]
+
+arm0:
+  %add0 = add i32 %a, 1
+  call void @foo(i32 %add0)
+  store i32 %add0, ptr %p, align 4
+  br label %exit
+
+arm1:
+  %add1 = add i32 %a, 1
+  call void @foo(i32 %add1)
+  store i32 %add1, ptr %p, align 4
+  br label %exit
+
+exit:
+  ret void
+}
+
+; Poison-generating flags and metadata that are not present in both arms must
+; be dropped from the kept arm.
+define i32 @switch_dup_arms_multi_inst_flags_metadata(i32 %x, i32 %a, ptr %p) {
+;
+; SIMPLIFY-CFG-LABEL: define i32 @switch_dup_arms_multi_inst_flags_metadata(
+; SIMPLIFY-CFG-SAME: i32 [[X:%.*]], i32 [[A:%.*]], ptr [[P:%.*]]) {
+; SIMPLIFY-CFG-NEXT:  [[ENTRY:.*]]:
+; SIMPLIFY-CFG-NEXT:    switch i32 [[X]], label %[[EXIT:.*]] [
+; SIMPLIFY-CFG-NEXT:      i32 0, label %[[ARM0:.*]]
+; SIMPLIFY-CFG-NEXT:      i32 1, label %[[ARM0]]
+; SIMPLIFY-CFG-NEXT:    ]
+; SIMPLIFY-CFG:       [[ARM0]]:
+; SIMPLIFY-CFG-NEXT:    [[ADD0:%.*]] = add nsw i32 [[A]], 1
+; SIMPLIFY-CFG-NEXT:    [[V0:%.*]] = load i32, ptr [[P]], align 4, !noundef [[META0:![0-9]+]]
+; SIMPLIFY-CFG-NEXT:    [[R0:%.*]] = add i32 [[ADD0]], [[V0]]
+; SIMPLIFY-CFG-NEXT:    br label %[[EXIT]]
+; SIMPLIFY-CFG:       [[EXIT]]:
+; SIMPLIFY-CFG-NEXT:    [[PHI:%.*]] = phi i32 [ 0, %[[ENTRY]] ], [ [[R0]], %[[ARM0]] ]
+; SIMPLIFY-CFG-NEXT:    ret i32 [[PHI]]
+;
+entry:
+  switch i32 %x, label %exit [
+  i32 0, label %arm0
+  i32 1, label %arm1
+  ]
+
+arm0:
+  %add0 = add nuw nsw i32 %a, 1
+  %v0 = load i32, ptr %p, align 4, !range !0, !noundef !1
+  %r0 = add i32 %add0, %v0
+  br label %exit
+
+arm1:
+  %add1 = add nsw i32 %a, 1
+  %v1 = load i32, ptr %p, align 4, !noundef !1
+  %r1 = add i32 %add1, %v1
+  br label %exit
+
+exit:
+  %phi = phi i32 [ 0, %entry ], [ %r0, %arm0 ], [ %r1, %arm1 ]
+  ret i32 %phi
+}
+
+; Negative test: the arms differ in an operand.
+define i32 @switch_dup_arms_multi_inst_different_operand(i32 %x, i32 %a) {
+;
+; SIMPLIFY-CFG-LABEL: define i32 @switch_dup_arms_multi_inst_different_operand(
+; SIMPLIFY-CFG-SAME: i32 [[X:%.*]], i32 [[A:%.*]]) {
+; SIMPLIFY-CFG-NEXT:  [[ENTRY:.*]]:
+; SIMPLIFY-CFG-NEXT:    switch i32 [[X]], label %[[EXIT:.*]] [
+; SIMPLIFY-CFG-NEXT:      i32 0, label %[[ARM0:.*]]
+; SIMPLIFY-CFG-NEXT:      i32 1, label %[[ARM1:.*]]
+; SIMPLIFY-CFG-NEXT:    ]
+; SIMPLIFY-CFG:       [[ARM0]]:
+; SIMPLIFY-CFG-NEXT:    [[ADD0:%.*]] = add i32 [[A]], 1
+; SIMPLIFY-CFG-NEXT:    br label %[[EXIT]]
+; SIMPLIFY-CFG:       [[ARM1]]:
+; SIMPLIFY-CFG-NEXT:    [[ADD1:%.*]] = add i32 [[A]], 2
+; SIMPLIFY-CFG-NEXT:    br label %[[EXIT]]
+; SIMPLIFY-CFG:       [[EXIT]]:
+; SIMPLIFY-CFG-NEXT:    [[PHI:%.*]] = phi i32 [ 0, %[[ENTRY]] ], [ [[ADD0]], %[[ARM0]] ], [ [[ADD1]], %[[ARM1]] ]
+; SIMPLIFY-CFG-NEXT:    ret i32 [[PHI]]
+;
+entry:
+  switch i32 %x, label %exit [
+  i32 0, label %arm0
+  i32 1, label %arm1
+  ]
+
+arm0:
+  %add0 = add i32 %a, 1
+  br label %exit
+
+arm1:
+  %add1 = add i32 %a, 2
+  br label %exit
+
+exit:
+  %phi = phi i32 [ 0, %entry ], [ %add0, %arm0 ], [ %add1, %arm1 ]
+  ret i32 %phi
+}
+
+; Negative test: one arm has an extra instruction.
+define i32 @switch_dup_arms_multi_inst_different_size(i32 %x, i32 %a, ptr %p) {
+;
+; SIMPLIFY-CFG-LABEL: define i32 @switch_dup_arms_multi_inst_different_size(
+; SIMPLIFY-CFG-SAME: i32 [[X:%.*]], i32 [[A:%.*]], ptr [[P:%.*]]) {
+; SIMPLIFY-CFG-NEXT:  [[ENTRY:.*]]:
+; SIMPLIFY-CFG-NEXT:    switch i32 [[X]], label %[[EXIT:.*]] [
+; SIMPLIFY-CFG-NEXT:      i32 0, label %[[ARM0:.*]]
+; SIMPLIFY-CFG-NEXT:      i32 1, label %[[ARM1:.*]]
+; SIMPLIFY-CFG-NEXT:    ]
+; SIMPLIFY-CFG:       [[ARM0]]:
+; SIMPLIFY-CFG-NEXT:    [[ADD0:%.*]] = add i32 [[A]], 1
+; SIMPLIFY-CFG-NEXT:    br label %[[EXIT]]
+; SIMPLIFY-CFG:       [[ARM1]]:
+; SIMPLIFY-CFG-NEXT:    store i32 [[A]], ptr [[P]], align 4
+; SIMPLIFY-CFG-NEXT:    [[ADD1:%.*]] = add i32 [[A]], 1
+; SIMPLIFY-CFG-NEXT:    br label %[[EXIT]]
+; SIMPLIFY-CFG:       [[EXIT]]:
+; SIMPLIFY-CFG-NEXT:    [[PHI:%.*]] = phi i32 [ 0, %[[ENTRY]] ], [ [[ADD0]], %[[ARM0]] ], [ [[ADD1]], %[[ARM1]] ]
+; SIMPLIFY-CFG-NEXT:    ret i32 [[PHI]]
+;
+entry:
+  switch i32 %x, label %exit [
+  i32 0, label %arm0
+  i32 1, label %arm1
+  ]
+
+arm0:
+  %add0 = add i32 %a, 1
+  br label %exit
+
+arm1:
+  store i32 %a, ptr %p, align 4
+  %add1 = add i32 %a, 1
+  br label %exit
+
+exit:
+  %phi = phi i32 [ 0, %entry ], [ %add0, %arm0 ], [ %add1, %arm1 ]
+  ret i32 %phi
+}
+
+; Negative test: the arms are identical, but the successor PHI takes values
+; defined at different positions in them.
+define i32 @switch_dup_arms_multi_inst_phi_mismatch(i32 %x, i32 %a) {
+;
+; SIMPLIFY-CFG-LABEL: define i32 @switch_dup_arms_multi_inst_phi_mismatch(
+; SIMPLIFY-CFG-SAME: i32 [[X:%.*]], i32 [[A:%.*]]) {
+; SIMPLIFY-CFG-NEXT:  [[ENTRY:.*]]:
+; SIMPLIFY-CFG-NEXT:    switch i32 [[X]], label %[[EXIT:.*]] [
+; SIMPLIFY-CFG-NEXT:      i32 0, label %[[ARM0:.*]]
+; SIMPLIFY-CFG-NEXT:      i32 1, label %[[ARM1:.*]]
+; SIMPLIFY-CFG-NEXT:    ]
+; SIMPLIFY-CFG:       [[ARM0]]:
+; SIMPLIFY-CFG-NEXT:    [[A0:%.*]] = add i32 [[A]], 1
+; SIMPLIFY-CFG-NEXT:    [[B0:%.*]] = add i32 [[A]], 2
+; SIMPLIFY-CFG-NEXT:    br label %[[EXIT]]
+; SIMPLIFY-CFG:       [[ARM1]]:
+; SIMPLIFY-CFG-NEXT:    [[A1:%.*]] = add i32 [[A]], 1
+; SIMPLIFY-CFG-NEXT:    [[B1:%.*]] = add i32 [[A]], 2
+; SIMPLIFY-CFG-NEXT:    br label %[[EXIT]]
+; SIMPLIFY-CFG:       [[EXIT]]:
+; SIMPLIFY-CFG-NEXT:    [[PHI:%.*]] = phi i32 [ 0, %[[ENTRY]] ], [ [[A0]], %[[ARM0]] ], [ [[B1]], %[[ARM1]] ]
+; SIMPLIFY-CFG-NEXT:    ret i32 [[PHI]]
+;
+entry:
+  switch i32 %x, label %exit [
+  i32 0, label %arm0
+  i32 1, label %arm1
+  ]
+
+arm0:
+  %a0 = add i32 %a, 1
+  %b0 = add i32 %a, 2
+  br label %exit
+
+arm1:
+  %a1 = add i32 %a, 1
+  %b1 = add i32 %a, 2
+  br label %exit
+
+exit:
+  %phi = phi i32 [ 0, %entry ], [ %a0, %arm0 ], [ %b1, %arm1 ]
+  ret i32 %phi
+}
+
+; Negative test: the successor PHI takes a value defined in one arm and a value
+; defined outside of the other arm.
+define i32 @switch_dup_arms_multi_inst_phi_local_vs_nonlocal(i32 %x, i32 %a) {
+;
+; SIMPLIFY-CFG-LABEL: define i32 @switch_dup_arms_multi_inst_phi_local_vs_nonlocal(
+; SIMPLIFY-CFG-SAME: i32 [[X:%.*]], i32 [[A:%.*]]) {
+; SIMPLIFY-CFG-NEXT:  [[ENTRY:.*]]:
+; SIMPLIFY-CFG-NEXT:    [[E:%.*]] = add i32 [[A]], 1
+; SIMPLIFY-CFG-NEXT:    switch i32 [[X]], label %[[EXIT:.*]] [
+; SIMPLIFY-CFG-NEXT:      i32 0, label %[[ARM0:.*]]
+; SIMPLIFY-CFG-NEXT:      i32 1, label %[[ARM1:.*]]
+; SIMPLIFY-CFG-NEXT:    ]
+; SIMPLIFY-CFG:       [[ARM0]]:
+; SIMPLIFY-CFG-NEXT:    [[A0:%.*]] = add i32 [[A]], 1
+; SIMPLIFY-CFG-NEXT:    br label %[[EXIT]]
+; SIMPLIFY-CFG:       [[ARM1]]:
+; SIMPLIFY-CFG-NEXT:    [[A1:%.*]] = add i32 [[A]], 1
+; SIMPLIFY-CFG-NEXT:    br label %[[EXIT]]
+; SIMPLIFY-CFG:       [[EXIT]]:
+; SIMPLIFY-CFG-NEXT:    [[PHI:%.*]] = phi i32 [ 0, %[[ENTRY]] ], [ [[A0]], %[[ARM0]] ], [ [[E]], %[[ARM1]] ]
+; SIMPLIFY-CFG-NEXT:    ret i32 [[PHI]]
+;
+entry:
+  %e = add i32 %a, 1
+  switch i32 %x, label %exit [
+  i32 0, label %arm0
+  i32 1, label %arm1
+  ]
+
+arm0:
+  %a0 = add i32 %a, 1
+  br label %exit
+
+arm1:
+  %a1 = add i32 %a, 1
+  br label %exit
+
+exit:
+  %phi = phi i32 [ 0, %entry ], [ %a0, %arm0 ], [ %e, %arm1 ]
+  ret i32 %phi
+}
+
+declare void @convergent_fn() convergent
+
+; Negative test: merging convergent calls changes their control dependence.
+define void @switch_dup_arms_multi_inst_convergent(i32 %x) convergent {
+;
+; SIMPLIFY-CFG-LABEL: define void @switch_dup_arms_multi_inst_convergent(
+; SIMPLIFY-CFG-SAME: i32 [[X:%.*]]) #[[ATTR1:[0-9]+]] {
+; SIMPLIFY-CFG-NEXT:  [[ENTRY:.*:]]
+; SIMPLIFY-CFG-NEXT:    switch i32 [[X]], label %[[EXIT:.*]] [
+; SIMPLIFY-CFG-NEXT:      i32 0, label %[[ARM0:.*]]
+; SIMPLIFY-CFG-NEXT:      i32 1, label %[[ARM1:.*]]
+; SIMPLIFY-CFG-NEXT:    ]
+; SIMPLIFY-CFG:       [[ARM0]]:
+; SIMPLIFY-CFG-NEXT:    call void @convergent_fn()
+; SIMPLIFY-CFG-NEXT:    br label %[[EXIT]]
+; SIMPLIFY-CFG:       [[ARM1]]:
+; SIMPLIFY-CFG-NEXT:    call void @convergent_fn()
+; SIMPLIFY-CFG-NEXT:    br label %[[EXIT]]
+; SIMPLIFY-CFG:       [[EXIT]]:
+; SIMPLIFY-CFG-NEXT:    ret void
+;
+entry:
+  switch i32 %x, label %exit [
+  i32 0, label %arm0
+  i32 1, label %arm1
+  ]
+
+arm0:
+  call void @convergent_fn()
+  br label %exit
+
+arm1:
+  call void @convergent_fn()
+  br label %exit
+
+exit:
+  ret void
+}
+
+; Negative test: the arms have more instructions than
+; -simplifycfg-max-merge-identical-bb-size (default 8).
+define i32 @switch_dup_arms_multi_inst_too_big(i32 %x, i32 %a) {
+;
+; SIMPLIFY-CFG-LABEL: define i32 @switch_dup_arms_multi_inst_too_big(
+; SIMPLIFY-CFG-SAME: i32 [[X:%.*]], i32 [[A:%.*]]) {
+; SIMPLIFY-CFG-NEXT:  [[ENTRY:.*]]:
+; SIMPLIFY-CFG-NEXT:    switch i32 [[X]], label %[[EXIT:.*]] [
+; SIMPLIFY-CFG-NEXT:      i32 0, label %[[ARM0:.*]]
+; SIMPLIFY-CFG-NEXT:      i32 1, label %[[ARM1:.*]]
+; SIMPLIFY-CFG-NEXT:    ]
+; SIMPLIFY-CFG:       [[ARM0]]:
+; SIMPLIFY-CFG-NEXT:    [[A0:%.*]] = add i32 [[A]], 1
+; SIMPLIFY-CFG-NEXT:    [[A1:%.*]] = add i32 [[A0]], 1
+; SIMPLIFY-CFG-NEXT:    [[A2:%.*]] = add i32 [[A1]], 1
+; SIMPLIFY-CFG-NEXT:    [[A3:%.*]] = add i32 [[A2]], 1
+; SIMPLIFY-CFG-NEXT:    [[A4:%.*]] = add i32 [[A3]], 1
+; SIMPLIFY-CFG-NEXT:    [[A5:%.*]] = add i32 [[A4]], 1
+; SIMPLIFY-CFG-NEXT:    [[A6:%.*]] = add i32 [[A5]], 1
+; SIMPLIFY-CFG-NEXT:    [[A7:%.*]] = add i32 [[A6]], 1
+; SIMPLIFY-CFG-NEXT:    [[A8:%.*]] = add i32 [[A7]], 1
+; SIMPLIFY-CFG-NEXT:    br label %[[EXIT]]
+; SIMPLIFY-CFG:       [[ARM1]]:
+; SIMPLIFY-CFG-NEXT:    [[B0:%.*]] = add i32 [[A]], 1
+; SIMPLIFY-CFG-NEXT:    [[B1:%.*]] = add i32 [[B0]], 1
+; SIMPLIFY-CFG-NEXT:    [[B2:%.*]] = add i32 [[B1]], 1
+; SIMPLIFY-CFG-NEXT:    [[B3:%.*]] = add i32 [[B2]], 1
+; SIMPLIFY-CFG-NEXT:    [[B4:%.*]] = add i32 [[B3]], 1
+; SIMPLIFY-CFG-NEXT:    [[B5:%.*]] = add i32 [[B4]], 1
+; SIMPLIFY-CFG-NEXT:    [[B6:%.*]] = add i32 [[B5]], 1
+; SIMPLIFY-CFG-NEXT:    [[B7:%.*]] = add i32 [[B6]], 1
+; SIMPLIFY-CFG-NEXT:    [[B8:%.*]] = add i32 [[B7]], 1
+; SIMPLIFY-CFG-NEXT:    br label %[[EXIT]]
+; SIMPLIFY-CFG:       [[EXIT]]:
+; SIMPLIFY-CFG-NEXT:    [[PHI:%.*]] = phi i32 [ 0, %[[ENTRY]] ], [ [[A8]], %[[ARM0]] ], [ [[B8]], %[[ARM1]] ]
+; SIMPLIFY-CFG-NEXT:    ret i32 [[PHI]]
+;
+entry:
+  switch i32 %x, label %exit [
+  i32 0, label %arm0
+  i32 1, label %arm1
+  ]
+
+arm0:
+  %a0 = add i32 %a, 1
+  %a1 = add i32 %a0, 1
+  %a2 = add i32 %a1, 1
+  %a3 = add i32 %a2, 1
+  %a4 = add i32 %a3, 1
+  %a5 = add i32 %a4, 1
+  %a6 = add i32 %a5, 1
+  %a7 = add i32 %a6, 1
+  %a8 = add i32 %a7, 1
+  br label %exit
+
+arm1:
+  %b0 = add i32 %a, 1
+  %b1 = add i32 %b0, 1
+  %b2 = add i32 %b1, 1
+  %b3 = add i32 %b2, 1
+  %b4 = add i32 %b3, 1
+  %b5 = add i32 %b4, 1
+  %b6 = add i32 %b5, 1
+  %b7 = add i32 %b6, 1
+  %b8 = add i32 %b7, 1
+  br label %exit
+
+exit:
+  %phi = phi i32 [ 0, %entry ], [ %a8, %arm0 ], [ %b8, %arm1 ]
+  ret i32 %phi
+}
+
+!0 = !{i32 0, i32 10}
+!1 = !{}
+;.
+; SIMPLIFY-CFG: [[META0]] = !{}
+;.

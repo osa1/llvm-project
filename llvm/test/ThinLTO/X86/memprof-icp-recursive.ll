@@ -227,7 +227,7 @@ entry:
   ;; Second allocation in this function, to ensure that indirect edges to the
   ;; same callee are partitioned correctly.
   %call2 = tail call ptr @_Znwm(i64 noundef 4) #0, !memprof !51, !callsite !56
-  store volatile i32 0, ptr %call, align 4
+  store volatile i32 1, ptr %call, align 4
   ret i32 0
 }
 

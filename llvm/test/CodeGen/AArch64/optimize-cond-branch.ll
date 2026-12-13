@@ -21,7 +21,7 @@ define void @func() uwtable {
 ; CHECK-NEXT:    ldr w8, [x8]
 ; CHECK-NEXT:    and w0, w8, #0x100
 ; CHECK-NEXT:    cbz w0, .LBB0_5
-; CHECK-NEXT:  .LBB0_3: // %common.ret.sink.split
+; CHECK-NEXT:  .LBB0_3: // %b7
 ; CHECK-NEXT:    b extfunc
 ; CHECK-NEXT:  .LBB0_4: // %b2
 ; CHECK-NEXT:    str x30, [sp, #-16]! // 8-byte Folded Spill

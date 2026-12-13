@@ -127,6 +127,7 @@ define i1 @partial_common_instr_on_switch(i64 %a, i64 %b, i64 %c) unnamed_addr {
 ; CHECK-NEXT:    br label [[EXIT]]
 ; CHECK:       bb2:
 ; CHECK-NEXT:    [[TMP2:%.*]] = icmp eq i64 [[B]], [[C]]
+; CHECK-NEXT:    call void @bar(i32 2)
 ; CHECK-NEXT:    br label [[EXIT]]
 ; CHECK:       exit:
 ; CHECK-NEXT:    [[RESULT:%.*]] = phi i1 [ [[TMP0]], [[BB0]] ], [ [[TMP1]], [[BB1]] ], [ [[TMP2]], [[BB2]] ]
@@ -148,6 +149,7 @@ bb1:                                              ; preds = %start
 
 bb2:                                              ; preds = %start
   %2 = icmp eq i64 %b, %c
+  call void @bar(i32 2)
   br label %exit
 
 exit:                                             ; preds = %bb2, %bb1, %bb0

@@ -81,14 +81,17 @@ define i1 @not_only_unreachable(i64 %a, i64 %b, i64 %c) {
 ; CHECK:       bb0:
 ; CHECK-NEXT:    [[TMP0:%.*]] = icmp eq i64 [[B:%.*]], [[C:%.*]]
 ; CHECK-NEXT:    call void @foo()
+; CHECK-NEXT:    call void @bar(i32 0)
 ; CHECK-NEXT:    br label [[EXIT:%.*]]
 ; CHECK:       bb1:
 ; CHECK-NEXT:    [[TMP1:%.*]] = icmp eq i64 [[B]], [[C]]
 ; CHECK-NEXT:    call void @foo()
+; CHECK-NEXT:    call void @bar(i32 1)
 ; CHECK-NEXT:    br label [[EXIT]]
 ; CHECK:       bb2:
 ; CHECK-NEXT:    [[TMP2:%.*]] = icmp eq i64 [[B]], [[C]]
 ; CHECK-NEXT:    call void @foo()
+; CHECK-NEXT:    call void @bar(i32 2)
 ; CHECK-NEXT:    br label [[EXIT]]
 ; CHECK:       exit:
 ; CHECK-NEXT:    [[RESULT:%.*]] = phi i1 [ [[TMP0]], [[BB0]] ], [ [[TMP1]], [[BB1]] ], [ [[TMP2]], [[BB2]] ]
@@ -108,16 +111,19 @@ unreachable:
 bb0:                                              ; preds = %start
   %0 = icmp eq i64 %b, %c
   call void @foo()
+  call void @bar(i32 0)
   br label %exit
 
 bb1:                                              ; preds = %start
   %1 = icmp eq i64 %b, %c
   call void @foo()
+  call void @bar(i32 1)
   br label %exit
 
 bb2:                                              ; preds = %start
   %2 = icmp eq i64 %b, %c
   call void @foo()
+  call void @bar(i32 2)
   br label %exit
 
 exit:                                             ; preds = %bb2, %bb1, %bb0
@@ -159,4 +165,5 @@ bb2:
 
 declare void @no_return()
 declare void @foo()
+declare void @bar(i32)
 declare ptr @musttail_call(ptr)
