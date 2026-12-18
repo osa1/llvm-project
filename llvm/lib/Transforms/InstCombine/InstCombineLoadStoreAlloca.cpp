@@ -1143,6 +1143,65 @@ static Instruction *foldLoadOfSelectOfConstPtrs(LoadInst &LI,
                             cast<Instruction>(Base));
 }
 
+/// Handles two patterns of PHIs feeding loads through GEPs:
+///
+/// - PHI as the index:
+///     %idx = phi i64 [ 0, %bb0 ], [ 1, %bb1 ], ...
+///     %p = getelementptr i8, ptr @A, i64 %idx
+///     %v = load T, ptr %p, align 1
+///
+/// - PHI as the address:
+///     %p = phi ptr [ @A, %bb0 ], [ @B, %bb1 ], ...
+///     %q = getelementptr i8, ptr %p, i64 Offset   ; optional
+///     %v = load T, ptr %q
+///
+/// The load must fold to constants for each PHI argument. This fold then
+/// generates a PHI of constant values of the loads:
+///     %v = phi T [ load T (...), %bb0 ], [ load T (...), %bb1 ], ...
+static Instruction *foldLoadOfPhiOfConsts(InstCombinerImpl &IC, LoadInst &LI,
+                                          const DataLayout &DL) {
+  Value *Ptr = LI.getPointerOperand();
+  APInt Offset(DL.getIndexTypeSizeInBits(Ptr->getType()), 0);
+  Value *Inner = Ptr->stripAndAccumulateConstantOffsets(
+      DL, Offset, /*AllowNonInbounds=*/true);
+
+  // Stripping an addrspacecast may have changed the index width.
+  if (DL.getIndexTypeSizeInBits(Inner->getType()) != Offset.getBitWidth())
+    return nullptr;
+
+  auto *PN = dyn_cast<PHINode>(Inner);
+  auto *GEP = dyn_cast<GetElementPtrInst>(Inner);
+  Constant *Base = nullptr;
+  if (GEP && GEP->getNumIndices() == 1 &&
+      match(GEP->getPointerOperand(), m_Constant(Base)))
+    PN = dyn_cast<PHINode>(GEP->getOperand(1));
+  if (!PN ||
+      !all_of(PN->incoming_values(), [](Value *V) { return isa<Constant>(V); }))
+    return nullptr;
+
+  SmallVector<Constant *> NewVals;
+  for (Value *InV : PN->incoming_values()) {
+    auto *Addr = cast<Constant>(InV);
+    if (Base) {
+      Addr = ConstantFoldInstOperands(GEP, {Base, Addr}, DL);
+      if (!Addr)
+        return nullptr;
+    }
+    Constant *V = ConstantFoldLoadFromConstPtr(Addr, LI.getType(), Offset, DL);
+    if (!V)
+      return nullptr;
+    NewVals.push_back(V);
+  }
+
+  PHINode *NewPN = PHINode::Create(LI.getType(), PN->getNumIncomingValues());
+  for (auto [V, BB] : zip_equal(NewVals, PN->blocks()))
+    NewPN->addIncoming(V, BB);
+  IC.InsertNewInstBefore(NewPN, PN->getIterator());
+  NewPN->takeName(&LI);
+  NewPN->setDebugLoc(PN->getDebugLoc());
+  return IC.replaceInstUsesWith(LI, NewPN);
+}
+
 Instruction *InstCombinerImpl::visitLoadInst(LoadInst &LI) {
   Value *Op = LI.getOperand(0);
   if (Value *Res = simplifyLoadInst(&LI, Op, SQ.getWithInstruction(&LI)))
@@ -1238,6 +1297,9 @@ Instruction *InstCombinerImpl::visitLoadInst(LoadInst &LI) {
   }
 
   if (Instruction *Res = foldLoadOfSelectOfConstPtrs(LI, DL))
+    return Res;
+
+  if (Instruction *Res = foldLoadOfPhiOfConsts(*this, LI, DL))
     return Res;
 
   if (!NullPointerIsDefined(LI.getFunction(), LI.getPointerAddressSpace()))
